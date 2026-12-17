@@ -25,6 +25,8 @@ claude plugin marketplace add dev-elph/clickable-paths
 claude plugin install clickable-paths@dev-elph
 ```
 
+While installing, Claude Code may warn that "a hook may approve or rewrite every tool call" and that it "couldn't check what this hook does". It said the same of an empty test mod that only hooks drawing. This mod hooks only `ui.render`, the drawing of replies, and no tool calls: `claude plugin validate .` in a copy of this repository lists its hooks.
+
 Start a new session, or run `/reload-plugins` in an open one. To turn it off: `claude plugin disable clickable-paths@dev-elph`.
 
 ## What becomes a link
