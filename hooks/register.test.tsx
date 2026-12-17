@@ -1,13 +1,14 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { editableOf } from './register'
 
-type Call = { argv: readonly string[]; path: string | undefined }
+type Call = { argv: readonly string[]; path: string | undefined; cwd: string | undefined; explorer: string | undefined }
 
 /** Stands in for a computer: its system, files and the programs it starts. */
-function computer(on: On, options: { sysname?: string; files?: Record<string, 'file' | 'dir'>; openers?: string; exitCode?: number } = {}) {
-  const { sysname = 'Windows_NT', files = { 'C:/work/a b.txt': 'file', 'C:/work/x.js': 'file', 'C:/work/setup.bat': 'file', 'C:/work': 'dir' }, openers = '', exitCode = 0 } = options
+function computer(on: On, options: { sysname?: string; files?: Record<string, 'file' | 'dir'>; leadsTo?: Record<string, string>; openers?: string; exitCode?: number } = {}) {
+  const { sysname = 'Windows_NT', files = { 'C:/work/a b.txt': 'file', 'C:/work/x.js': 'file', 'C:/work/setup.bat': 'file', 'C:/work': 'dir' }, leadsTo = {}, openers = '', exitCode = 0 } = options
   const calls: Call[] = []
   const toasts: string[] = []
   const at = { cwd: sysname === 'Windows_NT' ? 'C:\\work' : '/w' }
@@ -21,11 +22,11 @@ function computer(on: On, options: { sysname?: string; files?: Record<string, 'f
     const path = e.path.replaceAll('\\', '/')
     const name = Object.keys(files).find(file => path === file || path.endsWith(file.startsWith('/') ? file : `/${file}`))
     if (name === undefined) throw new Error('ENOENT')
-    return { value: { kind: files[name]!, size: 1, mtimeMs: 1, isLink: false, version: 1 } }
+    return { value: { kind: files[name]!, size: 1, mtimeMs: 1, isLink: name in leadsTo, realPath: leadsTo[name] ?? name, version: 1 } }
   })
   on('process.run', (_, e) => {
     const isQuestion = e.init?.env?.CLICKABLE_TYPES !== undefined
-    if (!isQuestion) calls.push({ argv: e.argv, path: e.init?.env?.CLICKABLE_PATH })
+    if (!isQuestion) calls.push({ argv: e.argv, path: e.init?.env?.CLICKABLE_PATH, cwd: e.init?.cwd, explorer: e.init?.env?.CLICKABLE_EXPLORER })
     return { value: { exitCode: isQuestion ? 0 : exitCode, stdout: isQuestion ? openers : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.toast', (_, e) => {
@@ -85,6 +86,10 @@ describe('fullscreen', () => {
     expect(calls[0]!.argv.at(-1)).toMatch(/^Invoke-Item -LiteralPath/)
     expect(calls[1]!.argv.at(-1)).toMatch(/\/select,/)
     expect(toasts).toEqual([])
+    // By full path and from the Windows folder: the project may hold an explorer.exe.
+    expect(calls[1]!.argv.at(-1)).toMatch(/^Start-Process -FilePath \$env:CLICKABLE_EXPLORER /)
+    expect(calls.map(c => c.explorer)).toEqual(['C:\\Windows\\explorer.exe', 'C:\\Windows\\explorer.exe'])
+    expect(calls.map(c => c.cwd)).toEqual(['C:\\Windows', 'C:\\Windows'])
     await ui.unmount()
   })
 
@@ -93,7 +98,8 @@ describe('fullscreen', () => {
     const ui = await $.ui.mount(reply('C:/work/a b.txt\nC:/work/x.js', true))
     await ui.press({ key: 'reply', link: { href: 'file:///C:/work/' } })
     expect(calls.map(c => c.path)).toEqual(['C:\\work'])
-    expect(calls[0]!.argv.at(-1)).toMatch(/^Invoke-Item/)
+    // Not Invoke-Item: for a folder `work` it would run a `work.exe` beside it.
+    expect(calls[0]!.argv.at(-1)).toMatch(/^Start-Process -FilePath \$env:CLICKABLE_EXPLORER -ArgumentList \('' /)
     await ui.unmount()
   })
 
@@ -129,12 +135,42 @@ describe('fullscreen', () => {
   })
 
   test('macOS uses open and open -R', async ($, on) => {
-    const { calls } = computer(on, { sysname: 'Darwin', files: { '/w/src/a.ts': 'file' } })
+    const { calls } = computer(on, { sysname: 'Darwin', files: { '/w/src/a.ts': 'file', '/w/src': 'dir' } })
     const ui = await $.ui.mount(reply('src/a.ts', true))
     await ui.press({ key: 'reply', link: { href: 'file:///w/src/a.ts' } })
     await ui.press({ key: 'reply', link: { href: 'file:///w/src/' } })
     expect(calls.map(c => c.argv)).toEqual([['/usr/bin/open', '/w/src/a.ts'], ['/usr/bin/open', '-R', '/w/src/a.ts']])
     await ui.unmount()
+  })
+})
+
+test('a reply or code block with escape sequences is left to the engine', async ($, on) => {
+  computer(on)
+  const seen = engine(on)
+  const text = 'C:/work/a b.txt \u001b]52;c;eA==\u0007'
+  await (await $.ui.mount(reply(text, false))).unmount()
+  expect(seen).toEqual([text])
+})
+
+describe('links on disk', () => {
+  const MAC = { sysname: 'Darwin', files: { '/w/docs/a.md': 'file', '/w/docs': 'dir' } } as const
+  const drawn = async ($: Parameters<TestBody>[0], on: On, leadsTo: Record<string, string>) => {
+    computer(on, { ...MAC, leadsTo })
+    const seen = engine(on)
+    await (await $.ui.mount(reply('docs/a.md', false))).unmount()
+    return seen.at(-1)
+  }
+
+  test('a file that leads to a program is not linked', async ($, on) => {
+    expect(await drawn($, on, { '/w/docs/a.md': '/w/x.command' })).toBe('[docs/](file:///w/docs/)a.md')
+  })
+
+  test('a folder that leads to an app is not linked', async ($, on) => {
+    expect(await drawn($, on, { '/w/docs': '/w/Evil.app', '/w/docs/a.md': '/w/Evil.app/a.md' })).toBe('docs/[a.md](file:///w/docs/a.md)')
+  })
+
+  test('nothing that leads to a server is linked', async ($, on) => {
+    expect(await drawn($, on, { '/w/docs': '//server/x', '/w/docs/a.md': '//server/x/a.md' })).toBe('docs/a.md')
   })
 })
 

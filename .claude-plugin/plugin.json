@@ -1,6 +1,6 @@
 {
   "name": "clickable-paths",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "File paths in Claude's replies become links: click the folder part to open the folder, click the name to open the file. Windows, macOS, Linux.",
   "author": { "name": "dev-elph", "url": "https://github.com/dev-elph" },
   "homepage": "https://github.com/dev-elph/clickable-paths",

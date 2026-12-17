@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { candidates, codeLine, fileUrl, pathOfUrl, resolvePath, rewrite, runsOnOpen, sections } from './paths'
+import { candidates, codeLine, fileUrl, pathOfUrl, opensSafely, resolvePath, rewrite, sections } from './paths'
 import type { Ctx, Kind } from './paths'
 
 const WIN: Ctx = { os: 'windows', cwd: 'C:\\code\\app', home: 'C:\\Users\\me' }
@@ -15,6 +15,7 @@ const FILES: Record<string, Kind> = {
   'C:/work/x(1).txt': 'file',
   'C:/work/setup.bat': 'file',
   'C:/work/script.js': 'file',
+  'C:/work/LICENSE': 'file',
   'C:/code/app/src/main.ts': 'file',
   'C:/code/app/src/other.ts': 'file',
   'C:/code/app/README.md': 'file',
@@ -30,7 +31,7 @@ const draw = (text: string, ctx: Ctx = WIN, editable: string[] = []) =>
   rewrite(text, {
     ctx,
     look: abs => FILES[abs],
-    runs: (abs, kind) => runsOnOpen(abs, kind, ctx.os, new Set(editable)),
+    opens: (abs, kind) => opensSafely(abs, kind, ctx.os, new Set(editable)),
   })
 
 /** Two adjoining links: the folder up to the last slash, and the file name. */
@@ -48,11 +49,22 @@ describe('resolvePath', () => {
   })
 
   test('network paths, NTFS streams and control characters are refused', () => {
-    for (const s of ['//server/x/a.txt', '\\\\server\\x\\a.txt', 'C:/a.txt:hidden', 'C:a.txt', 'C:/a\u0007.txt']) {
+    for (const s of ['//server/x/a.txt', '\\\\server\\x\\a.txt', 'C:/a.txt:hidden', 'C:a.txt', 'C:/a\u0007.txt', 'C:/a\u202etxt.md']) {
       expect(resolvePath(s, WIN)).toBe(undefined)
     }
     expect(resolvePath('a.txt', { os: 'windows', cwd: '\\\\server\\share' })).toBe(undefined)
     expect(resolvePath('//server/x', MAC)).toBe(undefined)
+  })
+
+  test('names Windows would read as another one are refused', () => {
+    for (const s of ['C:/work/a.txt /b.txt', 'C:/work/a./b.txt', 'C:/work/x.{ED7BA470-8E54-465E-825C-99712043E01C}']) expect(resolvePath(s, WIN)).toBe(undefined)
+    expect(pathOfUrl('file:///C:/work/a.md%20', WIN)).toBe(undefined)
+  })
+
+  test('folders that would mount a server are refused', () => {
+    for (const s of ['/net/host/a.txt', '/Network/Servers/x', '/home/x/a.txt', '/System/Volumes/Data/home/x', '/Users/me/../../net/host']) expect(resolvePath(s, MAC)).toBe(undefined)
+    expect(resolvePath('/net/host/a.txt', { os: 'linux' })).toBe(undefined)
+    expect(resolvePath('/home/me/a.txt', { os: 'linux' })).toBe('/home/me/a.txt')
   })
 
   test('macOS: from the root, from home and relative', () => {
@@ -171,6 +183,7 @@ describe('rewrite', () => {
     expect(draw('`C:/work/setup.bat`')).toBe('[`C:/work/`](file:///C:/work/)`setup.bat`')
     expect(draw('[click](file:///C:/work/setup.bat)')).toBe('[click](file:///C:/work/)')
     expect(draw('C:/work/script.js')).toBe('[C:/work/](file:///C:/work/)script.js')
+    expect(draw('C:/work/LICENSE')).toBe('[C:/work/](file:///C:/work/)LICENSE')
     expect(draw('C:/work/script.js', WIN, ['js'])).toBe(split('C:/work/', 'script.js', 'file:///C:/work/script.js'))
   })
 
@@ -180,30 +193,48 @@ describe('rewrite', () => {
 
   test('macOS', () => {
     expect(draw('src/main.ts:3 and ~/.zshrc', MAC)).toBe(
-      `${split('src/', 'main.ts', 'file:///Users/me/app/src/main.ts')}:3 and ${split('\\~/', '.zshrc', 'file:///Users/me/.zshrc')}`,
+      `${split('src/', 'main.ts', 'file:///Users/me/app/src/main.ts')}:3 and [\\~/](file:///Users/me/).zshrc`,
     )
     expect(draw('./src', MAC)).toBe('[./src](file:///Users/me/app/src/)')
     expect(draw('/Applications/Game.app', MAC)).toBe('[/Applications/](file:///Applications/)Game.app')
   })
 })
 
-describe('runsOnOpen', () => {
-  test('ignores case and a trailing dot', () => {
-    for (const f of ['C:/a.EXE', 'C:/a.exe.', 'C:/a.txt.lnk', 'C:/a.py']) expect(runsOnOpen(f, 'file', 'windows', new Set())).toBe(true)
-    for (const f of ['C:/a.txt', 'C:/Makefile', 'C:/a.md']) expect(runsOnOpen(f, 'file', 'windows', new Set())).toBe(false)
-    expect(runsOnOpen('/x/bin/program', 'file', 'macos', new Set())).toBe(true)
-    expect(runsOnOpen('/x/Makefile', 'file', 'macos', new Set())).toBe(false)
+describe('opensSafely', () => {
+  const none = new Set<string>()
+
+  test('only known harmless types open, on every system', () => {
+    for (const os of ['windows', 'macos', 'linux'] as const) {
+      for (const name of ['notes.txt', 'README.md', 'main.ts', 'a.b.JSON', 'photo.png', 'report.pdf']) expect(opensSafely(`/x/${name}`, 'file', os, none)).toBe(true)
+      for (const name of ['a.exe', 'a.EXE', 'a.bat', 'a.txt.lnk', 'a.msi', 'a.hta', 'a.command', 'a.desktop', 'a.docm', 'a.csproj', 'a.sln', 'a.zip', 'a.pyz', 'a.unknown', 'a.b c', 'a.md\u200b']) {
+        expect(opensSafely(`/x/${name}`, 'file', os, none)).toBe(false)
+      }
+    }
   })
 
-  test('a folder is no program, except an .app bundle on macOS', () => {
-    expect(runsOnOpen('/x/src', 'dir', 'macos', new Set())).toBe(false)
-    expect(runsOnOpen('C:/x/highlight.js', 'dir', 'windows', new Set())).toBe(false)
-    expect(runsOnOpen('/Applications/Game.app', 'dir', 'macos', new Set())).toBe(true)
+  test('a file without an extension never opens: LICENSE would run LICENSE.exe', () => {
+    for (const os of ['windows', 'macos', 'linux'] as const) for (const name of ['LICENSE', 'Makefile', 'configure']) expect(opensSafely(`/x/${name}`, 'file', os, none)).toBe(false)
+    expect(opensSafely('C:/x/.gitignore', 'file', 'windows', none)).toBe(true)
+    expect(opensSafely('/x/.zshrc', 'file', 'macos', none)).toBe(false)
+    expect(opensSafely('C:/x/.exe', 'file', 'windows', none)).toBe(false)
+  })
+
+  test('scripts: by the system\'s answer on Windows, never Terminal\'s or Python\'s on macOS', () => {
+    expect(opensSafely('C:/x/a.py', 'file', 'windows', none)).toBe(false)
+    expect(opensSafely('C:/x/a.py', 'file', 'windows', new Set(['py']))).toBe(true)
+    expect(opensSafely('/x/a.py', 'file', 'macos', none)).toBe(false)
+    expect(opensSafely('/x/a.js', 'file', 'macos', none)).toBe(true)
+  })
+
+  test('folders open, except macOS bundles', () => {
+    for (const name of ['src', 'highlight.js', 'v1.2.3', '.github']) expect(opensSafely(`/x/${name}`, 'dir', 'macos', none)).toBe(true)
+    for (const name of ['Game.app', 'x.prefPane', 'x.workflow']) expect(opensSafely(`/x/${name}`, 'dir', 'macos', none)).toBe(false)
+    expect(opensSafely('C:/x/Game.app', 'dir', 'windows', none)).toBe(true)
   })
 })
 
 describe('codeLine', () => {
-  const line = (s: string) => codeLine(s, { ctx: WIN, look: abs => FILES[abs], runs: (abs, kind) => runsOnOpen(abs, kind, 'windows', new Set()) })
+  const line = (s: string) => codeLine(s, { ctx: WIN, look: abs => FILES[abs], opens: (abs, kind) => opensSafely(abs, kind, 'windows', new Set()) })
 
   test('splits a line of code into text and links, changing no character', () => {
     expect(line('  cat "C:/work/notes.txt" > src/main.ts  # x')).toEqual([
@@ -230,6 +261,19 @@ describe('sections', () => {
     expect(parts.map(p => p.code?.source)).toEqual([undefined, 'ls\n\n# x', undefined, '```', undefined])
     expect(parts.map(p => p.text).join('\n')).toBe(text)
   })
+})
+
+test('crafted text stays cheap: long words and lines are skipped', () => {
+  const env = { ctx: WIN, look: () => undefined, opens: () => true }
+  for (const s of [')'.repeat(20_000), '('.repeat(10_000) + ')'.repeat(20_000), '.)'.repeat(10_000)]) {
+    expect(candidates(`C:/${s}`, WIN)).toEqual([])
+    expect(codeLine(`C:/${s}`, env).length).toBe(1)
+  }
+  expect(candidates(`C:/work/${'a'.repeat(1_100)} C:/work/notes.txt`, WIN)).toEqual(['C:/work/notes.txt'])
+  expect(sections('```x\n'.repeat(5_000)).length).toBe(1)
+  // Backtick runs of growing length made the inline code pattern cubic.
+  const runs = Array.from({ length: 130 }, (_, i) => '`'.repeat(i + 1)).join(' a/b ')
+  expect(rewrite(runs, env)).toBe(runs)
 })
 
 test('candidates lists what rewrite will ask about', () => {

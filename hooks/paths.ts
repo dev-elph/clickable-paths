@@ -22,8 +22,8 @@ export type Env = {
   ctx: Ctx
   /** What a path is; undefined when it does not exist. */
   look: (abs: string) => Kind | undefined
-  /** Whether opening it would run something; then only its folder is a link. */
-  runs: (abs: string, kind: Kind) => boolean
+  /** Whether a click may open it; if not, only its folder is a link. */
+  opens: (abs: string, kind: Kind) => boolean
 }
 
 type Found = { spelled: string; suffix: string; abs: string; kind: Kind }
@@ -37,8 +37,22 @@ const ANY_EXTRA_WORDS = 5
 const MAX_EXTRA_WORDS = 20
 const PATH_LIKE = /[\\/]|\.[\p{L}\p{N}]{1,10}(?![\p{L}\p{N}])/u
 
-/** Control characters and lone surrogates: such a path cannot be put in a URL. */
-const UNSAFE = /[\x00-\x1f\x7f]|\p{Cs}/u
+/**
+ * Control characters and lone surrogates cannot be put in a URL. Characters
+ * that reorder text (U+202E) would show a name other than the file's.
+ */
+const UNSAFE = /[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]|\p{Cs}/u
+
+/** Text the mod must not draw itself: an escape sequence would reach the terminal. */
+export const hasControls = (text: string) => /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text)
+/**
+ * Names Windows reads as another one: it drops a final dot or space, and takes
+ * a folder called `x.{class id}` for the program of that class.
+ */
+const MISREAD = /[. ]$|\.\{[0-9a-f-]{36}\}$/i
+/** Folders that mount a server on access, and ones that hold no files. */
+const NOT_LOCAL = /^\/(?:net|Network|afs|dev|proc|sys)(?:\/|$)/i
+const NOT_LOCAL_MACOS = /^(?:\/System\/Volumes\/Data)?\/(?:net|Network|home)(?:\/|$)/i
 
 /**
  * The absolute path for a spelling, `.` and `..` folded. Network paths
@@ -79,7 +93,10 @@ export function resolvePath(spelled: string, ctx: Ctx): string | undefined {
     if (part === '..') parts.pop()
     else parts.push(part)
   }
-  return `${drive}/${parts.join('/')}`
+  if (isWindows && parts.some(part => MISREAD.test(part))) return undefined
+  const abs = `${drive}/${parts.join('/')}`
+  if (!isWindows && (NOT_LOCAL.test(abs) || (ctx.os === 'macos' && NOT_LOCAL_MACOS.test(abs)))) return undefined
+  return abs
 }
 
 /** The folder a path lies in. */
@@ -115,39 +132,50 @@ export function pathOfUrl(url: string, ctx: Ctx): string | undefined {
 
 const set = (words: string) => new Set(words.split(' '))
 
-/** Types that run or install something when opened on Windows. */
-const RUNS_WINDOWS = set(
-  'exe com bat cmd scr pif cpl msi msp mst msix msixbundle appx appxbundle appinstaller msc reg inf ins isp ' +
-    'lnk url scf hta vbs vbe jse ws wsf wsh wsc sct chm hlp gadget application appref-ms settingcontent-ms ' +
-    'library-ms search-ms searchconnector-ms diagcab theme themepack rdp xll wll iso img vhd vhdx',
+/**
+ * The types a click may open: documents, data, source code, media. A list of
+ * what is allowed, because a list of what is dangerous is never complete.
+ * Left out on purpose: programs and installers, archives, shortcuts, Office
+ * files with macros, and project files (`.sln`, `.csproj`), whose editors run
+ * build steps on opening.
+ */
+const OPENABLE = set(
+  'txt text md mdx markdown rst adoc asciidoc org log csv tsv json jsonc json5 jsonl ndjson yaml yml toml ini cfg conf ' +
+    'properties env example sample lock diff patch tex bib srt vtt pdf docx xlsx pptx odt ods odp epub ' +
+    'ts tsx jsx cts mts vue svelte astro css scss sass less styl html htm svg xml xsd graphql gql proto sql prisma ' +
+    'c h cc cpp cxx hh hpp hxx m mm swift rs go java kt cs fs scala dart ex clj zig nim tf hcl nix cmake gradle ' +
+    'ejs hbs pug njk j2 tmpl snap http ipynb ' +
+    'png jpg jpeg gif webp bmp ico tif tiff avif heic mp3 wav ogg flac m4a mp4 mov mkv webm avi',
 )
 
-/** Script types: an editor or an interpreter, depending on the computer's settings. */
-export const SCRIPT_TYPES = ['js', 'mjs', 'cjs', 'py', 'pyw', 'rb', 'pl', 'php', 'sh', 'ps1', 'jar'] as const
+/** Dotfiles Windows opens by their whole name. Elsewhere they have no extension. */
+const OPENABLE_DOTFILES = set('gitignore gitattributes gitmodules editorconfig dockerignore npmrc nvmrc prettierrc eslintrc env')
 
-const RUNS_MACOS = set('app command tool terminal workflow action pkg mpkg dmg jar inetloc fileloc webloc')
-const RUNS_LINUX = set('desktop appimage run jar')
+/** Script types: an editor or an interpreter, depending on the computer's settings. */
+export const SCRIPT_TYPES = ['js', 'mjs', 'cjs', 'py', 'pyw', 'rb', 'pl', 'php', 'sh', 'bash', 'zsh', 'ps1', 'lua', 'r', 'jl', 'groovy', 'hs', 'erl', 'exs'] as const
+const isScriptType = (ext: string) => (SCRIPT_TYPES as readonly string[]).includes(ext)
+/** Scripts that macOS may hand to Terminal or to Python Launcher, which run them. */
+const RUN_BY_MACOS = set('py pyw sh bash zsh')
+
+/** Folders macOS treats as one program or plug-in: opening one runs or installs it. */
+const BUNDLES = set('app prefpane saver workflow action pkg mpkg plugin bundle kext osax scptd qlgenerator component vst appex service wdgt xcodeproj xcworkspace playground')
 
 /**
- * Whether opening the file (or an `.app` bundle) would run it.
+ * Whether a click may open the path: a folder, or a file of a known harmless
+ * type. A file without an extension is refused everywhere. Windows, asked to
+ * open `LICENSE`, runs a `LICENSE.exe` lying beside it; macOS runs the file
+ * itself in Terminal when it is marked executable.
  *
  * @param editable the script types the system said no interpreter opens
  *   (Windows only)
  */
-export function runsOnOpen(abs: string, kind: Kind, os: Os, editable: ReadonlySet<string>): boolean {
-  if (kind === 'dir' && os !== 'macos') return false
+export function opensSafely(abs: string, kind: Kind, os: Os, editable: ReadonlySet<string>): boolean {
   const name = abs.slice(abs.lastIndexOf('/') + 1)
-  // Windows ignores trailing dots and spaces: `x.exe.` is still `x.exe`.
-  const ext = /\.([^.]+)$/.exec(name.replace(/[. ]+$/, ''))?.[1]?.toLowerCase()
-
-  if (os === 'windows') {
-    if (ext === undefined) return false
-    return RUNS_WINDOWS.has(ext) || ((SCRIPT_TYPES as readonly string[]).includes(ext) && !editable.has(ext))
-  }
-  if (ext !== undefined) return (os === 'macos' ? RUNS_MACOS : RUNS_LINUX).has(ext)
-  // macOS runs a program without an extension in Terminal. A leading capital or
-  // dot (Makefile, LICENSE, .gitignore) is usually text.
-  return os === 'macos' && kind === 'file' && !/^[.A-Z]/.test(name)
+  const ext = /[^.].*\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase()
+  if (kind === 'dir') return os !== 'macos' || ext === undefined || !BUNDLES.has(ext)
+  if (ext === undefined) return os === 'windows' && name.startsWith('.') && OPENABLE_DOTFILES.has(name.slice(1).toLowerCase())
+  if (isScriptType(ext)) return os === 'windows' ? editable.has(ext) : os !== 'macos' || !RUN_BY_MACOS.has(ext)
+  return OPENABLE.has(ext)
 }
 
 /** `:42`, `:42:7`, `:42-50`, `#L42`: stays as text after the link. */
@@ -157,6 +185,7 @@ const TRAILING = /[.,;:!?…]+$/
 
 /** The path without its punctuation and line number, if it exists. */
 function find(raw: string, env: Env): Found | undefined {
+  if (raw.length > MAX_PATH) return undefined
   let s = raw.trimEnd()
   for (let before = ''; before !== s; ) {
     before = s
@@ -183,9 +212,9 @@ export type Part = { text: string; url?: string }
  */
 function partsOf(f: Found, env: Env): Part[] {
   const link = (text: string, abs: string, kind: Kind): Part =>
-    env.runs(abs, kind) ? { text } : { text, url: fileUrl(abs, kind) }
+    env.opens(abs, kind) ? { text, url: fileUrl(abs, kind) } : { text }
 
-  const isWhole = f.kind === 'dir' && !env.runs(f.abs, 'dir')
+  const isWhole = f.kind === 'dir' && env.opens(f.abs, 'dir')
   const cut = isWhole ? 0 : /[^\\/]*[\\/]?$/.exec(f.spelled)!.index
   return [
     link(f.spelled.slice(0, cut), parentOf(f.abs), 'dir'),
@@ -216,6 +245,9 @@ const startOf = (os: Os) => {
   )
 }
 
+/** No real path is longer; a cap keeps crafted text from costing seconds. */
+const MAX_PATH = 1_024
+const MAX_LINE = 10_000
 const WORD = /[^\s`"'<>|*?[\]{}]+/y
 const NEXT_WORD = / [^\s`"'<>|*?[\]{}]+/y
 /** Something new may begin after these inside a word: `a.ts,b.ts`, `a.ts→b.ts`. */
@@ -236,12 +268,16 @@ function scan(s: string, env: Env): (string | Found)[] {
     const at = m.index
     const word = matchAt(WORD, s, at)
     if (word === undefined) continue
+    if (word.length > MAX_PATH) {
+      start.lastIndex = at + word.length
+      continue
+    }
     const tries = [word]
     if (ROOTED.test(word)) {
       let longer = word
       for (let i = 1; i <= MAX_EXTRA_WORDS; i++) {
         const next = matchAt(NEXT_WORD, s, at + longer.length)
-        if (next === undefined || ROOTED.test(next.slice(1))) break
+        if (next === undefined || longer.length + next.length > MAX_PATH || ROOTED.test(next.slice(1))) break
         longer += next
         if (i <= ANY_EXTRA_WORDS || PATH_LIKE.test(next)) tries.unshift(longer)
       }
@@ -271,6 +307,7 @@ const URL_IN_CODE = /\b[A-Za-z][A-Za-z0-9+.-]+:\/\/[^\s<>`"'|]*/g
 
 /** A line of a code block in pieces. `https://...` addresses stay plain text. */
 export function codeLine(line: string, env: Env): Part[] {
+  if (line.length > MAX_LINE) return [{ text: line }]
   const parts: Part[] = []
   const add = (s: string) => {
     for (const piece of scan(s, env)) parts.push(...(typeof piece === 'string' ? [{ text: piece }] : partsOf(piece, env)))
@@ -287,9 +324,10 @@ export function codeLine(line: string, env: Env): Part[] {
 
 /** Inline code, a link or image, an HTML tag, a bare URL. */
 const TOKEN =
-  /(?<ticks>`+)(?<code>.+?)(?<!`)\k<ticks>(?!`)|(?<image>!?)\[(?<label>(?:[^[\]\\]|\\.|\[[^[\]]*\])*)\]\((?<target><[^<>]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?<title>\s+[^)]*)?\)|<[A-Za-z/!][^<>]*>|(?<url>\b[A-Za-z][A-Za-z0-9+.-]+:\/\/[^\s<>`|]*)/g
+  /(?<!`)(?<ticks>`+)(?!`)(?<code>.+?)(?<!`)\k<ticks>(?!`)|(?<image>!?)\[(?<label>(?:[^[\]\\]|\\.|\[[^[\]]*\])*)\]\((?<target><[^<>]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?<title>\s[^)]*)?\)|<[A-Za-z/!][^<>]*>|(?<url>\b[A-Za-z][A-Za-z0-9+.-]+:\/\/[^\s<>`|]*)/g
 
 function rewriteLine(line: string, env: Env): string {
+  if (line.length > MAX_LINE) return line
   let out = ''
   let done = 0
   for (const m of line.matchAll(TOKEN)) {
@@ -303,6 +341,7 @@ function rewriteToken(raw: string, g: Record<string, string | undefined>, env: E
   if (g.code !== undefined) {
     const code = /^ .*[^ ].* $/.test(g.code) ? g.code.slice(1, -1) : g.code
     if (!/[\\/]/.test(code) || code.includes('`')) return raw
+    if (code.length > MAX_PATH && !/\s/.test(code)) return raw
     const style = inCode(g.ticks!)
     const whole = find(code, env)
     if (whole && whole.spelled.length + whole.suffix.length === code.length) return draw(whole, env, style)
@@ -330,14 +369,16 @@ function rewriteLink(label: string, f: Found, env: Env): string {
   if (own?.abs === f.abs && own.spelled.length + own.suffix.length === body.length) {
     return draw(own, env, ticks ? inCode(ticks) : escapeLabel)
   }
+  if (env.opens(f.abs, f.kind)) return `[${label}](${fileUrl(f.abs, f.kind)})`
   // The label shows no folder, so a program's link leads there instead of to the file.
-  const target = env.runs(f.abs, f.kind) ? fileUrl(parentOf(f.abs), 'dir') : fileUrl(f.abs, f.kind)
-  return `[${label}](${target})`
+  const parent = parentOf(f.abs)
+  return env.opens(parent, 'dir') ? `[${label}](${fileUrl(parent, 'dir')})` : label
 }
 
 /** The file an existing link leads to: a `file://` URL or a bare path. */
 function findTarget(target: string, env: Env): Found | undefined {
   if (/^file:/i.test(target)) {
+    if (target.length > 3 * MAX_PATH) return undefined
     const s = target.replace(TRAILING, '')
     const suffix = SUFFIX.exec(s)?.[0] ?? ''
     const spelled = s.slice(0, s.length - suffix.length)
@@ -345,7 +386,7 @@ function findTarget(target: string, env: Env): Found | undefined {
     const kind = abs === undefined ? undefined : env.look(abs)
     return abs === undefined || kind === undefined ? undefined : { spelled, suffix, abs, kind }
   }
-  if (target === '' || target.startsWith('#') || /^[A-Za-z][A-Za-z0-9+.-]+:/.test(target)) return undefined
+  if (target === '' || target.length > MAX_PATH || target.startsWith('#') || /^[A-Za-z][A-Za-z0-9+.-]+:/.test(target)) return undefined
   let plain = target
   try {
     plain = decodeURIComponent(target)
@@ -404,9 +445,14 @@ export function sections(text: string): Section[] {
     const mark = /^(`{3,})[^`]*$|^(~{3,})/.exec(line)
     const fence = mark?.[1] ?? mark?.[2]
     const end = fence === undefined ? -1 : lines.findIndex((l, j) => j > i && l.trimEnd().startsWith(fence) && /^(?:`+|~+)$/.test(l.trimEnd()))
-    if (end < 0) {
+    if (fence === undefined) {
       plain.push(line)
       continue
+    }
+    // An unclosed block runs to the end of the reply.
+    if (end < 0) {
+      plain.push(...lines.slice(i))
+      break
     }
     flush()
     const source = lines.slice(i + 1, end).join('\n')
@@ -426,7 +472,7 @@ export function candidates(text: string, ctx: Ctx, isCode = false): string[] {
       seen.add(abs)
       return undefined
     },
-    runs: () => false,
+    opens: () => true,
   }
   if (isCode) for (const line of text.split('\n')) codeLine(line, ask)
   else rewrite(text, ask)

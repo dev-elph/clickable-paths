@@ -52,10 +52,18 @@ Start a new session, or run `/reload-plugins` in an open one. To turn it off: `c
 
 ## Safety
 
-- **Programs are never linked.** For `.exe`, `.bat`, `.msi`, `.app` and the like, only the folder is a link, so a click cannot run them.
+A reply can name any file, including one planted in a repository you just cloned. So a click must never run anything:
+
+- **Only known file types open**: documents, data, source code, images, audio and video. For everything else, such as `.exe`, `.bat`, `.msi`, `.app`, `.csproj`, archives or an unknown type, only the folder is a link.
+- **Files without an extension are never linked.** Asked to open `LICENSE`, Windows runs a `LICENSE.exe` lying beside it.
 - **Scripts are linked only when that is safe.** On Windows the mod asks the system what opens `.js`, `.py`, `.sh` and other script types. If it is an interpreter, only the folder is a link.
+- **Links on disk are followed first.** A `notes.md` that leads to a program or to a server is not linked.
 - **Network paths are skipped.** Checking `\\server\share` would contact another computer.
 - **Nothing leaves your machine.** No network calls and no telemetry. The stored conversation, `/copy` and what Claude sees stay as they were.
+
+What opens is as safe as opening it by hand, no safer: an HTML file runs in your browser, and a Word or Excel file from a stranger is still a stranger's. Links that Claude writes itself to places that do not exist on your disk are left as they are.
+
+Found a way around this? Please [report it privately](https://github.com/dev-elph/clickable-paths/security/advisories/new).
 
 ## Limits
 

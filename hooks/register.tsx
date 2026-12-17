@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { SCRIPT_TYPES, candidates, codeLine, parentOf, pathOfUrl, rewrite, runsOnOpen, sections } from './paths'
+import { SCRIPT_TYPES, candidates, codeLine, hasControls, parentOf, pathOfUrl, opensSafely, resolvePath, rewrite, sections } from './paths'
 import type { Env, Kind, Os, Part } from './paths'
 
 /** How long a lookup is trusted: a file rarely vanishes, a missing one may appear soon. */
@@ -8,6 +8,7 @@ const HIT_MS = 60_000
 const MISS_MS = 3_000
 /** The most lookups per message, and entries remembered. */
 const MAX_LOOKUPS = 1_000
+const LOOKUPS_AT_ONCE = 32
 const MAX_CACHE = 5_000
 /** A disconnected drive must not hold up the drawing of a reply. */
 const LOOKUP_TIMEOUT_MS = 400
@@ -32,7 +33,7 @@ foreach ($t in $env:CLICKABLE_TYPES.Split(' ')) { $t + '=' + [Opener]::Of('.' + 
 
 /** Programs that run the file they open instead of showing it. */
 const INTERPRETER =
-  /^"?(?:%1|[^"]*?(?:^|[\\/"])(?:wscript|cscript|mshta|pyw?|python[\w.]*|node|deno|bun|javaw?|ruby\w*|w?perl|php[\w-]*|bash|git-bash|sh|wsl|cmd|powershell|pwsh|rundll32|regsvr32)(?:\.exe)?(?:["\s]|$))/i
+  /^"?(?:%1|[^"]*?(?:^|[\\/"])(?:wscript|cscript|mshta|pyw?|python[\w.]*|ipython\d*|node|deno|bun|tsx|ts-node|javaw?|groovy\w*|ruby\w*|w?perl|php[\w-]*|lua[\w.]*|wlua|rscript|julia|runghc|ghci?|winghci|w?erl|escript|iex|elixir|bash|git-bash|zsh|sh|mintty|wsl|wt|cmd|powershell|pwsh|autohotkey\w*|autoit\w*|rundll32|regsvr32|msiexec)(?:\.exe)?(?:["\s]|$))/i
 
 /** The script types that, by the system's answer, an ordinary program opens. */
 export function editableOf(answer: string): string[] {
@@ -48,7 +49,8 @@ type Machine = { os: Os; home: string | undefined; systemRoot: string }
 let machine: Promise<Machine> | undefined
 let editable: ReadonlySet<string> = new Set()
 let isAsked = false
-const known = new Map<string, { kind: Kind | undefined; until: number }>()
+/** What is at a path, and where it leads when it or a folder on the way is a link. */
+const known = new Map<string, { kind: Kind | undefined; real: string | undefined; until: number }>()
 /** The working directory when a reply was first drawn: a later `cd` breaks no links. */
 const cwds = new Map<string, string | undefined>()
 
@@ -60,14 +62,21 @@ async function readMachine($: EngineInterface): Promise<Machine> {
   const { sysname } = await $.session.machine()
   const os: Os = sysname === 'Windows_NT' ? 'windows' : sysname === 'Darwin' ? 'macos' : 'linux'
   const home = os === 'windows' ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
-  const systemRoot = (os === 'windows' && (await $.env.get('SystemRoot'))) || 'C:\\Windows'
-  return { os, home, systemRoot }
+  const root = os === 'windows' ? await $.env.get('SystemRoot') : undefined
+  return { os, home, systemRoot: root !== undefined && /^[A-Za-z]:\\/.test(root) ? root : 'C:\\Windows' }
 }
 
-/** By its full path, so a `powershell.exe` planted in the project is never run. */
+/**
+ * Programs go by their full path and start in the Windows folder: by name,
+ * Windows would first look in the project, where one may have been planted.
+ */
 async function powershell($: EngineInterface, script: string, env: Record<string, string>) {
-  const exe = `${(await machineOf($)).systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
-  return $.process.run([exe, '-NoProfile', '-NonInteractive', '-Command', script], { env })
+  const { systemRoot } = await machineOf($)
+  const exe = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+  return $.process.run([exe, '-NoProfile', '-NonInteractive', '-Command', script], {
+    cwd: systemRoot,
+    env: { ...env, CLICKABLE_EXPLORER: `${systemRoot}\\explorer.exe` },
+  })
 }
 
 /** Once per session, in the background: until it answers, scripts link to their folder only. */
@@ -83,23 +92,28 @@ async function askOpeners($: EngineInterface) {
 async function lookUp($: EngineInterface, paths: string[]) {
   const now = await $.clock.now()
   if (known.size > MAX_CACHE) known.clear()
-  await Promise.all(
-    paths
-      .filter(path => (known.get(path)?.until ?? -1) < now)
-      .slice(0, MAX_LOOKUPS)
-      .map(async path => {
-        const stat = $.fs.stat(path).then(
-          s => (s.kind === 'other' ? undefined : s.kind),
+  const wanted = paths.filter(path => (known.get(path)?.until ?? -1) < now).slice(0, MAX_LOOKUPS)
+  let isStuck = false
+  // In small groups, and none after one that hung: each takes a thread with it.
+  for (let i = 0; i < wanted.length && !isStuck; i += LOOKUPS_AT_ONCE) {
+    await Promise.all(
+      wanted.slice(i, i + LOOKUPS_AT_ONCE).map(async path => {
+        const stat = $.fs.stat(path, { resolve: true }).then(
+          s => (s.kind === 'other' || s.realPath === undefined ? undefined : { kind: s.kind, real: s.realPath }),
           () => undefined,
         )
         const late = $.clock.sleep(LOOKUP_TIMEOUT_MS).then(
-          () => undefined,
-          () => undefined,
+          () => 'late' as const,
+          () => 'late' as const,
         )
-        const kind = await Promise.race([stat, late])
-        known.set(path, { kind, until: now + (kind ? HIT_MS : MISS_MS) })
+        const answer = await Promise.race([stat, late])
+        const found = answer === 'late' ? undefined : answer
+        if (answer === 'late') isStuck = true
+        // One that hung is not asked again soon.
+        known.set(path, { kind: found?.kind, real: found?.real, until: now + (found || answer === 'late' ? HIT_MS : MISS_MS) })
       }),
-  )
+    )
+  }
 }
 
 const isScript = (path: string) => (SCRIPT_TYPES as readonly string[]).includes(path.slice(path.lastIndexOf('.') + 1).toLowerCase())
@@ -112,28 +126,36 @@ async function prepare($: EngineInterface, text: string, requestId: string | und
   const ctx = { os, home, cwd: cwds.get(key) }
 
   const paths = candidates(text, ctx, isCode)
-  if (paths.length > 0) await lookUp($, paths)
   const look = (abs: string) => known.get(abs)?.kind
+  if (paths.length > 0) await lookUp($, paths)
+  // Their folders too: a folder may be a link to something a click would run.
+  await lookUp($, [...new Set(paths.filter(path => look(path) !== undefined).map(parentOf))])
+  const opens = (abs: string, kind: Kind) => {
+    const real = resolvePath(known.get(abs)?.real ?? '', ctx)
+    return real !== undefined && opensSafely(abs, kind, os, editable) && opensSafely(real, kind, os, editable)
+  }
   if (os === 'windows' && !isAsked && paths.some(path => look(path) === 'file' && isScript(path))) void askOpeners($).catch(() => undefined)
-  return { env: { ctx, look, runs: (abs, kind) => runsOnOpen(abs, kind, os, editable) }, paths }
+  return { env: { ctx, look, opens }, paths }
 }
 
 /**
  * Opens a file or folder, or shows a file selected in its folder. On Windows
  * through PowerShell: Explorer started directly gets a hidden window from
  * Claude Code. The path travels in a variable, never in the command's text.
+ * Folders go to Explorer itself: asked to open `docs`, Windows would rather run
+ * a `docs.exe` beside it.
  */
-async function openPath($: EngineInterface, abs: string, isReveal: boolean) {
+async function openPath($: EngineInterface, abs: string, how: 'file' | 'folder' | 'select') {
   const { os } = await machineOf($)
   const run = () => {
     if (os === 'windows') {
-      const script = isReveal
-        ? "Start-Process explorer.exe -ArgumentList ('/select,' + [char]34 + $env:CLICKABLE_PATH + [char]34) -ErrorAction Stop"
-        : 'Invoke-Item -LiteralPath $env:CLICKABLE_PATH -ErrorAction Stop'
+      const explorer = (option: string) =>
+        `Start-Process -FilePath $env:CLICKABLE_EXPLORER -ArgumentList ('${option}' + [char]34 + $env:CLICKABLE_PATH + [char]34) -ErrorAction Stop`
+      const script = how === 'file' ? 'Invoke-Item -LiteralPath $env:CLICKABLE_PATH -ErrorAction Stop' : explorer(how === 'select' ? '/select,' : '')
       return powershell($, script, { CLICKABLE_PATH: abs.replaceAll('/', '\\') })
     }
-    if (os === 'macos') return $.process.run(isReveal ? ['/usr/bin/open', '-R', abs] : ['/usr/bin/open', abs])
-    return $.process.run(['xdg-open', isReveal ? parentOf(abs) : abs])
+    if (os === 'macos') return $.process.run(how === 'select' ? ['/usr/bin/open', '-R', abs] : ['/usr/bin/open', abs], { cwd: '/' })
+    return $.process.run(['xdg-open', how === 'select' ? parentOf(abs) : abs], { cwd: '/' })
   }
   const result = await run().catch(() => undefined)
   if (result?.exitCode !== 0) $.ui.toast(`Could not open ${abs}`)
@@ -173,10 +195,10 @@ function codeRows(lines: Part[][]): (Part[] | string)[] {
 export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const { text } = e.props
-    if (e.surface !== 'terminal' || !/[\\/]/.test(text)) return next(e)
+    if (e.surface !== 'terminal' || !/[\\/]/.test(text) || hasControls(text)) return next(e)
 
     const { env, paths } = await prepare($, text, e.requestId, false)
-    const { ctx, look, runs } = env
+    const { ctx, look, opens } = env
     const isFullscreen = e.viewport?.isFullscreen === true && !e.props.isSummary
     const drawn = rewrite(text, env)
     if (drawn === text) return next(e)
@@ -186,7 +208,7 @@ export const register: Register = on => {
     const files = new Map<string, string[]>()
     for (const path of paths) {
       const kind = look(path)
-      if (kind === undefined || (kind === 'dir' && !runs(path, kind))) continue
+      if (kind === undefined || (kind === 'dir' && opens(path, kind))) continue
       files.set(parentOf(path), [...(files.get(parentOf(path)) ?? []), path])
     }
     const links = [...drawn.matchAll(/\]\((file:\/\/[^)]*)\)/g)].map(m => m[1]!)
@@ -195,9 +217,9 @@ export const register: Register = on => {
       const target = pathOfUrl(link.href, ctx)
       if (target === undefined) return
       const [file, ...more] = files.get(target) ?? []
-      if (file !== undefined && more.length === 0) return openPath($, file, true)
+      if (file !== undefined && more.length === 0) return openPath($, file, 'select')
       const kind = file === undefined ? look(target) : 'dir'
-      if (kind !== undefined && !runs(target, kind)) await openPath($, target, false)
+      if (kind !== undefined && opens(target, kind)) await openPath($, target, kind === 'dir' ? 'folder' : 'file')
     }
 
     // A `Markdown` of the mod's own raises no `CodeBlock`, so code blocks with
@@ -253,7 +275,7 @@ export const register: Register = on => {
   // hold a path. The engine draws the others, so they keep their colors.
   on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
     const { source, isClosed } = e.props
-    if (!isClosed || !/[\\/]/.test(source)) return next(e)
+    if (!isClosed || !/[\\/]/.test(source) || hasControls(source)) return next(e)
 
     const { env } = await prepare($, source, e.requestId, true)
     const lines = source.split('\n').map(line => codeLine(line, env))
