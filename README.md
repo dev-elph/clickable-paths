@@ -43,6 +43,10 @@ Start a new session, or run `/reload-plugins` in an open one. To turn it off: `c
 
 ## What a click does
 
+![Without the mod, clicking a path does nothing. With it, the folder, the file and the line open.](assets/demo.gif)
+
+*An animation, not a recording. In your terminal the text looks the same as before.*
+
 | | Main screen | Fullscreen (`/tui fullscreen`) |
 | --- | --- | --- |
 | How | Ctrl+click (Cmd+click on macOS) | click |
