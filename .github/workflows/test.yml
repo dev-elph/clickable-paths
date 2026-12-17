@@ -1,10 +1,17 @@
 name: test
+
 on:
   push:
     branches: [main]
   pull_request:
+  # Daily, so a new Claude Code release is checked within a day of shipping.
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   test:
     strategy:
@@ -12,8 +19,25 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - run: npm install -g @anthropic-ai/claude-code
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the latest Claude Code
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          echo "### $(claude --version) on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
       - run: claude plugin validate .
       - run: claude plugin test .
+      # A call that does not exist must fail the tests, or a pass above means nothing.
+      - name: A broken copy fails
+        run: |
+          mkdir "$RUNNER_TEMP/broken"
+          cp -R .claude-plugin hooks tsconfig.json "$RUNNER_TEMP/broken/"
+          sed -i.bak 's/\$\.fs\.stat(/$.fs.not_a_real_call(/' "$RUNNER_TEMP/broken/hooks/register.tsx"
+          grep -q not_a_real_call "$RUNNER_TEMP/broken/hooks/register.tsx" || { echo "::error::could not break the copy"; exit 1; }
+          if claude plugin test "$RUNNER_TEMP/broken"; then
+            echo "::error::the broken copy passed: the tests cannot fail"; exit 1
+          fi
