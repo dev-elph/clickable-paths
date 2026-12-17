@@ -24,7 +24,14 @@ export type Env = {
   look: (abs: string) => Kind | undefined
   /** Whether a click may open it; if not, only its folder is a link. */
   opens: (abs: string, kind: Kind) => boolean
+  /** The address of a file's name, when not the plain `file://` one. */
+  fileHref?: (abs: string, at: Place | undefined) => string
+  /** The address of a line number after a file; undefined leaves it as text. */
+  lineHref?: (abs: string, at: Place) => string | undefined
 }
+
+/** A place in a file, as written after its name: `:42:7`, `#L42`. */
+export type Place = { line: number; column: number | undefined }
 
 type Found = { spelled: string; suffix: string; abs: string; kind: Kind }
 
@@ -116,6 +123,11 @@ export function fileUrl(abs: string, kind: Kind): string {
   return `file://${body.startsWith('/') ? '' : '/'}${body}${end}`
 }
 
+/** The address that has an editor open a file at a line: `vscode://file/C:/work/a.ts:42`. */
+export function editorUrl(scheme: string, abs: string, at: Place): string {
+  return `${scheme}://file${fileUrl(abs, 'file').slice('file://'.length)}:${at.line}${at.column === undefined ? '' : `:${at.column}`}`
+}
+
 /** The path of a `file://` URL; undefined for a host other than this one. */
 export function pathOfUrl(url: string, ctx: Ctx): string | undefined {
   const m = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(url)
@@ -160,6 +172,13 @@ const RUN_BY_MACOS = set('py pyw sh bash zsh')
 /** Folders macOS treats as one program or plug-in: opening one runs or installs it. */
 const BUNDLES = set('app prefpane saver workflow action pkg mpkg plugin bundle kext osax scptd qlgenerator component vst appex service wdgt xcodeproj xcworkspace playground')
 
+/** Openable types that are no text: the panel beside the chat cannot show them. */
+const NOT_TEXT = set('pdf docx xlsx pptx odt ods odp epub png jpg jpeg gif webp bmp ico tif tiff avif heic mp3 wav ogg flac m4a mp4 mov mkv webm avi')
+const extensionOf = (abs: string) => /\.([A-Za-z0-9-]+)$/.exec(abs)?.[1]?.toLowerCase() ?? ''
+export const isText = (abs: string) => !NOT_TEXT.has(extensionOf(abs))
+/** An editor only shows a file, whatever its type, except one that opens a whole workspace. */
+export const isEditable = (abs: string) => extensionOf(abs) !== 'code-workspace'
+
 /**
  * Whether a click may open the path: a folder, or a file of a known harmless
  * type. A file without an extension is refused everywhere. Windows, asked to
@@ -180,6 +199,12 @@ export function opensSafely(abs: string, kind: Kind, os: Os, editable: ReadonlyS
 
 /** `:42`, `:42:7`, `:42-50`, `#L42`: stays as text after the link. */
 const SUFFIX = /(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$/
+
+function placeOf(suffix: string): Place | undefined {
+  const m = /^(?::|#L)(\d{1,9})(?::(\d{1,9}))?/.exec(suffix)
+  return m ? { line: Number(m[1]), column: m[2] === undefined ? undefined : Number(m[2]) } : undefined
+}
+
 /** Punctuation that ends a sentence, not a path. */
 const TRAILING = /[.,;:!?…]+$/
 
@@ -207,19 +232,24 @@ export type Part = { text: string; url?: string }
 
 /**
  * A found path in pieces. A file is two links: everything up to the last slash
- * opens the folder, the name opens the file. A folder is one link. Joined, the
- * pieces are exactly the text the reply had.
+ * opens the folder, the name opens the file. A line number may be a third, to
+ * that line. A folder is one link. Joined, the pieces are exactly the text the
+ * reply had.
  */
 function partsOf(f: Found, env: Env): Part[] {
-  const link = (text: string, abs: string, kind: Kind): Part =>
-    env.opens(abs, kind) ? { text, url: fileUrl(abs, kind) } : { text }
+  const at = f.kind === 'file' ? placeOf(f.suffix) : undefined
+  const link = (text: string, abs: string, kind: Kind): Part => {
+    if (!env.opens(abs, kind)) return { text }
+    return { text, url: (kind === 'file' ? env.fileHref?.(abs, at) : undefined) ?? fileUrl(abs, kind) }
+  }
+  const lineUrl = at && env.lineHref?.(f.abs, at)
 
   const isWhole = f.kind === 'dir' && env.opens(f.abs, 'dir')
   const cut = isWhole ? 0 : /[^\\/]*[\\/]?$/.exec(f.spelled)!.index
   return [
     link(f.spelled.slice(0, cut), parentOf(f.abs), 'dir'),
     link(f.spelled.slice(cut), f.abs, f.kind),
-    { text: f.suffix },
+    lineUrl === undefined ? { text: f.suffix } : { text: f.suffix, url: lineUrl },
   ].filter(part => part.text !== '')
 }
 
@@ -240,7 +270,7 @@ const startOf = (os: Os) => {
   const sep = os === 'windows' ? '[\\\\/]' : '/'
   const drive = os === 'windows' ? '[A-Za-z]:[\\\\/]|' : ''
   return new RegExp(
-    `(?<![\\p{L}\\p{N}_@.~+$%#&:\\\\/-])(?:${drive}~${sep}|\\.{1,2}${sep}|/(?=[^\\s/])|[\\p{L}\\p{N}_.][\\p{L}\\p{N}_@.+-]*${sep}(?=[^\\s\\\\/]))`,
+    `(?<![\\p{L}\\p{N}_@.~+$%#&:\\\\/-])(?:${drive}~${sep}|\\.{1,2}${sep}|/(?=[^\\s/])|[\\p{L}\\p{N}_.][\\p{L}\\p{N}_@.+-]*${sep}(?![\\\\/]))`,
     'gu',
   )
 }
@@ -369,7 +399,15 @@ function rewriteLink(label: string, f: Found, env: Env): string {
   if (own?.abs === f.abs && own.spelled.length + own.suffix.length === body.length) {
     return draw(own, env, ticks ? inCode(ticks) : escapeLabel)
   }
-  if (env.opens(f.abs, f.kind)) return `[${label}](${fileUrl(f.abs, f.kind)})`
+  const at = f.kind === 'file' ? placeOf(f.suffix) : undefined
+  if (env.opens(f.abs, f.kind)) {
+    const url = (f.kind === 'file' ? env.fileHref?.(f.abs, at) : undefined) ?? fileUrl(f.abs, f.kind)
+    // `[main.ts:42](src/main.ts#L42)`: the number in the label is a link of its own.
+    const number = SUFFIX.exec(label)?.[0] ?? ''
+    const lineUrl = at && placeOf(number)?.line === at.line ? env.lineHref?.(f.abs, at) : undefined
+    if (lineUrl === undefined || number.length === label.length) return `[${label}](${url})`
+    return `[${label.slice(0, -number.length)}](${url})[${number}](${lineUrl})`
+  }
   // The label shows no folder, so a program's link leads there instead of to the file.
   const parent = parentOf(f.abs)
   return env.opens(parent, 'dir') ? `[${label}](${fileUrl(parent, 'dir')})` : label

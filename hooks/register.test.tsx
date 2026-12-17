@@ -4,16 +4,16 @@ import type { On } from 'claude-code'
 
 import { editableOf } from './register'
 
-type Call = { argv: readonly string[]; path: string | undefined; cwd: string | undefined; explorer: string | undefined }
+type Call = { argv: readonly string[]; path: string | undefined; cwd: string | undefined; explorer: string | undefined; editor: string | undefined }
 
 /** Stands in for a computer: its system, files and the programs it starts. */
-function computer(on: On, options: { sysname?: string; files?: Record<string, 'file' | 'dir'>; leadsTo?: Record<string, string>; openers?: string; exitCode?: number } = {}) {
+function computer(on: On, options: { sysname?: string; files?: Record<string, 'file' | 'dir'>; leadsTo?: Record<string, string>; openers?: string; exitCode?: number; env?: Record<string, string> } = {}) {
   const { sysname = 'Windows_NT', files = { 'C:/work/a b.txt': 'file', 'C:/work/x.js': 'file', 'C:/work/setup.bat': 'file', 'C:/work': 'dir' }, leadsTo = {}, openers = '', exitCode = 0 } = options
   const calls: Call[] = []
   const toasts: string[] = []
   const at = { cwd: sysname === 'Windows_NT' ? 'C:\\work' : '/w' }
   mock.clock(on)
-  mock.env(on, { USERPROFILE: 'C:\\Users\\me', HOME: '/home/me', SystemRoot: 'C:\\Windows' })
+  mock.env(on, { USERPROFILE: 'C:\\Users\\me', HOME: '/home/me', SystemRoot: 'C:\\Windows', LOCALAPPDATA: 'C:\\Local', ...options.env })
   on('session.machine', () => ({ value: { sysname, release: '1', machine: 'x86_64', packageManagers: [], runtimes: [] } }))
   on('session.cwd', () => ({ value: at.cwd }))
   on('fs.stat', (_, e) => {
@@ -26,7 +26,7 @@ function computer(on: On, options: { sysname?: string; files?: Record<string, 'f
   })
   on('process.run', (_, e) => {
     const isQuestion = e.init?.env?.CLICKABLE_TYPES !== undefined
-    if (!isQuestion) calls.push({ argv: e.argv, path: e.init?.env?.CLICKABLE_PATH, cwd: e.init?.cwd, explorer: e.init?.env?.CLICKABLE_EXPLORER })
+    if (!isQuestion) calls.push({ argv: e.argv, path: e.init?.env?.CLICKABLE_PATH, cwd: e.init?.cwd, explorer: e.init?.env?.CLICKABLE_EXPLORER, editor: e.init?.env?.CLICKABLE_EDITOR })
     return { value: { exitCode: isQuestion ? 0 : exitCode, stdout: isQuestion ? openers : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.toast', (_, e) => {
@@ -150,6 +150,88 @@ test('a reply or code block with escape sequences is left to the engine', async 
   const text = 'C:/work/a b.txt \u001b]52;c;eA==\u0007'
   await (await $.ui.mount(reply(text, false))).unmount()
   expect(seen).toEqual([text])
+})
+
+const CODE = 'C:/Local/Programs/Microsoft VS Code/Code.exe'
+const PROJECT = { 'C:/work/.git': 'dir', 'C:/work/src/a.ts': 'file', 'C:/work/src': 'dir', 'C:/work/pic.png': 'file', 'C:/work': 'dir', 'C:/other/b.ts': 'file', 'C:/other': 'dir', [CODE]: 'file' } as const
+const A = 'file:///C:/work/src/a.ts'
+
+describe('the panel beside the chat', () => {
+  const wide = (text: string, columns = 120) => ({ ...reply(text, true), viewport: { columns, rows: 40, isFullscreen: true } }) as const
+  /** The links the mod answers itself; the engine shows the others in its panel. */
+  const answered = async ($: Parameters<TestBody>[0], drawing: ReturnType<typeof wide>) => {
+    const ui = await $.ui.mount(drawing)
+    const props = (await ui.find({ type: 'Markdown' }))?.props as { pressableLinks?: readonly string[] } | undefined
+    await ui.unmount()
+    return props?.pressableLinks ?? []
+  }
+
+  test('a project file is left to Claude Code, at its line', async ($, on) => {
+    computer(on, { files: PROJECT })
+    const ui = await $.ui.mount(wide('src/a.ts:42'))
+    expect((await ui.find({ type: 'Markdown' }))?.text).toBe(`[src/](file:///C:/work/src/)[a.ts](${A}?#L42)[:42](${A}?edit#L42)`)
+    await ui.unmount()
+    expect(await answered($, wide('src/a.ts:42'))).toEqual(['file:///C:/work/src/', `${A}?edit#L42`])
+  })
+
+  test('a narrow window, another project and a picture are not', async ($, on) => {
+    computer(on, { files: PROJECT })
+    expect(await answered($, wide('src/a.ts', 109))).toContain(A)
+    expect(await answered($, wide('../other/b.ts'))).toContain('file:///C:/other/b.ts')
+    expect(await answered($, wide('./pic.png'))).toContain('file:///C:/work/pic.png')
+  })
+
+  test('nor outside a git repository, or in the terminal of VS Code', async ($, on) => {
+    const { 'C:/work/.git': _, ...noGit } = PROJECT
+    computer(on, { files: noGit })
+    expect(await answered($, wide('src/a.ts'))).toContain(A)
+  })
+
+  test('nor in the terminal of VS Code', async ($, on) => {
+    computer(on, { files: PROJECT, env: { TERM_PROGRAM: 'vscode' } })
+    expect(await answered($, wide('src/a.ts'))).toContain(A)
+  })
+
+  test('turned off, the name opens its program', { options: { show_in_panel: false } }, async ($, on) => {
+    const { calls } = computer(on, { files: PROJECT })
+    const ui = await $.ui.mount(wide('src/a.ts'))
+    await ui.press({ key: 'reply', link: { href: A } })
+    expect(calls.map(c => c.path)).toEqual(['C:\\work\\src\\a.ts'])
+    expect(calls[0]!.argv.at(-1)).toMatch(/^Invoke-Item/)
+    await ui.unmount()
+  })
+})
+
+describe('line numbers', () => {
+  test('a click opens the editor at the line, by its full path', async ($, on) => {
+    const { calls } = computer(on, { files: PROJECT })
+    const ui = await $.ui.mount(reply('src/a.ts:42:7', true))
+    await ui.press({ key: 'reply', link: { href: `${A}?edit#L42:7` } })
+    expect(calls.map(c => [c.editor, c.path])).toEqual([[CODE.replaceAll('/', '\\'), 'C:\\work\\src\\a.ts:42:7']])
+    await ui.unmount()
+  })
+
+  test('on the main screen the terminal gets the address of the editor', async ($, on) => {
+    computer(on, { files: PROJECT })
+    const seen = engine(on)
+    await (await $.ui.mount(reply('src/a.ts:42', false))).unmount()
+    expect(seen.at(-1)).toBe(`[src/](file:///C:/work/src/)[a.ts](${A})[:42](vscode://file/C:/work/src/a.ts:42)`)
+  })
+
+  test('no editor installed: the number stays text', async ($, on) => {
+    const { [CODE]: _, ...files } = PROJECT
+    computer(on, { files })
+    const seen = engine(on)
+    await (await $.ui.mount(reply('src/a.ts:42', false))).unmount()
+    expect(seen.at(-1)).toBe(`[src/](file:///C:/work/src/)[a.ts](${A}):42`)
+  })
+
+  test('editor set to none: the number stays text', { options: { editor: 'none' } }, async ($, on) => {
+    computer(on, { files: PROJECT })
+    const seen = engine(on)
+    await (await $.ui.mount(reply('src/a.ts:42', false))).unmount()
+    expect(seen.at(-1)).toBe(`[src/](file:///C:/work/src/)[a.ts](${A}):42`)
+  })
 })
 
 describe('links on disk', () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { candidates, codeLine, fileUrl, pathOfUrl, opensSafely, resolvePath, rewrite, sections } from './paths'
-import type { Ctx, Kind } from './paths'
+import { candidates, codeLine, editorUrl, fileUrl, isEditable, pathOfUrl, opensSafely, resolvePath, rewrite, sections } from './paths'
+import type { Ctx, Kind, Place } from './paths'
 
 const WIN: Ctx = { os: 'windows', cwd: 'C:\\code\\app', home: 'C:\\Users\\me' }
 const MAC: Ctx = { os: 'macos', cwd: '/Users/me/app', home: '/Users/me' }
@@ -16,6 +16,7 @@ const FILES: Record<string, Kind> = {
   'C:/work/setup.bat': 'file',
   'C:/work/script.js': 'file',
   'C:/work/LICENSE': 'file',
+  'C:/code/app/src': 'dir',
   'C:/code/app/src/main.ts': 'file',
   'C:/code/app/src/other.ts': 'file',
   'C:/code/app/README.md': 'file',
@@ -100,6 +101,8 @@ describe('rewrite', () => {
   test('a folder is one link', () => {
     expect(draw('C:/work/')).toBe('[C:/work/](file:///C:/work/)')
     expect(draw('see C:/work.')).toBe('see [C:/work](file:///C:/work/).')
+    expect(draw('src/')).toBe('[src/](file:///C:/code/app/src/)')
+    expect(draw('in src/ and nowhere/ else')).toBe('in [src/](file:///C:/code/app/src/) and nowhere/ else')
   })
 
   test('what does not exist is left alone', () => {
@@ -230,6 +233,37 @@ describe('opensSafely', () => {
     for (const name of ['src', 'highlight.js', 'v1.2.3', '.github']) expect(opensSafely(`/x/${name}`, 'dir', 'macos', none)).toBe(true)
     for (const name of ['Game.app', 'x.prefPane', 'x.workflow']) expect(opensSafely(`/x/${name}`, 'dir', 'macos', none)).toBe(false)
     expect(opensSafely('C:/x/Game.app', 'dir', 'windows', none)).toBe(true)
+  })
+})
+
+describe('line numbers', () => {
+  const env = {
+    ctx: WIN,
+    look: (abs: string) => FILES[abs],
+    opens: (abs: string, kind: Kind) => opensSafely(abs, kind, 'windows', new Set<string>()),
+    lineHref: (abs: string, at: Place) => (isEditable(abs) ? editorUrl('vscode', abs, at) : undefined),
+  }
+
+  test('the number is a link of its own, to that line', () => {
+    expect(rewrite('src/main.ts:42', env)).toBe(split('src/', 'main.ts', MAIN) + '[:42](vscode://file/C:/code/app/src/main.ts:42)')
+    expect(rewrite('`src/main.ts:42:7`, then', env)).toBe(split('`src/`', '`main.ts`', MAIN) + '[`:42:7`](vscode://file/C:/code/app/src/main.ts:42:7), then')
+    expect(rewrite('src/main.ts#L42', env).endsWith('[#L42](vscode://file/C:/code/app/src/main.ts:42)')).toBe(true)
+    expect(codeLine('src/main.ts:3 x', env).slice(2)).toEqual([{ text: ':3', url: 'vscode://file/C:/code/app/src/main.ts:3' }, { text: ' x' }])
+  })
+
+  test('a file no click may open still opens at a line: an editor runs nothing', () => {
+    expect(rewrite('C:/work/script.js:3', env)).toBe('[C:/work/](file:///C:/work/)script.js[:3](vscode://file/C:/work/script.js:3)')
+  })
+
+  test('a link labelled with a line gets the number as well', () => {
+    expect(rewrite('[main.ts:42](src/main.ts#L42)', env)).toBe(`[main.ts](${MAIN})[:42](vscode://file/C:/code/app/src/main.ts:42)`)
+    expect(rewrite('[main.ts:42](src/main.ts)', env)).toBe(`[main.ts:42](${MAIN})`)
+    expect(rewrite('[the parser](src/main.ts#L42)', env)).toBe(`[the parser](${MAIN})`)
+  })
+
+  test('a folder has no lines, and spaces are encoded', () => {
+    expect(rewrite('C:/work:3', env)).toBe('[C:/work](file:///C:/work/):3')
+    expect(editorUrl('vscode', 'C:/my files/a(1).ts', { line: 2, column: undefined })).toBe('vscode://file/C:/my%20files/a%281%29.ts:2')
   })
 })
 

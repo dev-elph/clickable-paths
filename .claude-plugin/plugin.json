@@ -1,10 +1,25 @@
 {
   "name": "clickable-paths",
-  "version": "0.1.1",
-  "description": "File paths in Claude's replies become links: click the folder part to open the folder, click the name to open the file. Windows, macOS, Linux.",
+  "version": "0.2.0",
+  "description": "File paths in Claude's replies become links: click the folder part to open the folder, the name to open the file, the line number to open your editor there. Windows, macOS, Linux.",
   "author": { "name": "dev-elph", "url": "https://github.com/dev-elph" },
   "homepage": "https://github.com/dev-elph/clickable-paths",
   "repository": "https://github.com/dev-elph/clickable-paths",
   "license": "MIT",
-  "keywords": ["mod", "links", "paths", "terminal", "windows", "hyperlinks", "osc8"]
+  "keywords": ["mod", "links", "paths", "terminal", "windows", "hyperlinks", "osc8"],
+  "userConfig": {
+    "show_in_panel": {
+      "type": "boolean",
+      "title": "Show project files in the panel",
+      "description": "In fullscreen, a click on the name of a file of your project shows it beside the chat when the window is wide enough. Off: it opens in its default program.",
+      "default": true
+    },
+    "editor": {
+      "type": "string",
+      "title": "Editor for line numbers",
+      "description": "A click on the number in main.ts:42 opens the file in this editor at that line.",
+      "options": ["vscode", "cursor", "none"],
+      "default": "vscode"
+    }
+  }
 }

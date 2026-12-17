@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { SCRIPT_TYPES, candidates, codeLine, hasControls, parentOf, pathOfUrl, opensSafely, resolvePath, rewrite, sections } from './paths'
-import type { Env, Kind, Os, Part } from './paths'
+import { SCRIPT_TYPES, candidates, codeLine, editorUrl, fileUrl, hasControls, isEditable, isText, opensSafely, parentOf, pathOfUrl, resolvePath, rewrite, sections } from './paths'
+import type { Env, Kind, Os, Part, Place } from './paths'
 
 /** How long a lookup is trusted: a file rarely vanishes, a missing one may appear soon. */
 const HIT_MS = 60_000
@@ -44,7 +44,32 @@ export function editableOf(answer: string): string[] {
     .map(m => m![1]!.toLowerCase())
 }
 
-type Machine = { os: Os; home: string | undefined; systemRoot: string }
+/** The narrowest window in which Claude Code shows a file beside the chat. */
+const PANEL_COLUMNS = 110
+
+/** Where each editor lies, and the scheme of the addresses it answers. */
+const EDITORS = {
+  vscode: {
+    scheme: 'vscode',
+    windows: ['Microsoft VS Code/Code.exe'],
+    macos: ['/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code'],
+    linux: ['/usr/bin/code', '/usr/share/code/bin/code', '/snap/bin/code'],
+  },
+  cursor: {
+    scheme: 'cursor',
+    windows: ['cursor/Cursor.exe'],
+    macos: ['/Applications/Cursor.app/Contents/Resources/app/bin/cursor'],
+    linux: ['/usr/bin/cursor', '/usr/share/cursor/bin/cursor'],
+  },
+} as const
+
+type Editor = { scheme: string; exe: string }
+type Machine = { os: Os; home: string | undefined; systemRoot: string; isInVsCode: boolean; editor: Editor | undefined }
+
+/** What the person chose in /config. */
+let settings = { isPanelOn: true, editor: 'vscode' }
+/** The whole window's width. A reply's own is less while the panel is open. */
+let windowColumns = 0
 
 let machine: Promise<Machine> | undefined
 let editable: ReadonlySet<string> = new Set()
@@ -63,7 +88,30 @@ async function readMachine($: EngineInterface): Promise<Machine> {
   const os: Os = sysname === 'Windows_NT' ? 'windows' : sysname === 'Darwin' ? 'macos' : 'linux'
   const home = os === 'windows' ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
   const root = os === 'windows' ? await $.env.get('SystemRoot') : undefined
-  return { os, home, systemRoot: root !== undefined && /^[A-Za-z]:\\/.test(root) ? root : 'C:\\Windows' }
+  return {
+    os,
+    home,
+    systemRoot: root !== undefined && /^[A-Za-z]:\\/.test(root) ? root : 'C:\\Windows',
+    isInVsCode: (await $.env.get('TERM_PROGRAM')) === 'vscode',
+    editor: await findEditor($, os),
+  }
+}
+
+/** The chosen editor, if it is installed. */
+async function findEditor($: EngineInterface, os: Os): Promise<Editor | undefined> {
+  if (!(settings.editor in EDITORS)) return undefined
+  const { scheme, [os]: places } = EDITORS[settings.editor as keyof typeof EDITORS]
+  const local = os === 'windows' ? await $.env.get('LOCALAPPDATA') : undefined
+  const shared = os === 'windows' ? await $.env.get('ProgramFiles') : undefined
+  const roots = os === 'windows' ? [local && `${local}/Programs/`, shared && `${shared}/`] : ['']
+  for (const root of roots) {
+    for (const place of places) {
+      const exe = resolvePath(`${root ?? ''}${place}`, { os })
+      if (root === undefined || exe === undefined) continue
+      if (await $.fs.stat(exe).then(s => s.kind === 'file', () => false)) return { scheme, exe }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -135,7 +183,10 @@ async function prepare($: EngineInterface, text: string, requestId: string | und
     return real !== undefined && opensSafely(abs, kind, os, editable) && opensSafely(real, kind, os, editable)
   }
   if (os === 'windows' && !isAsked && paths.some(path => look(path) === 'file' && isScript(path))) void askOpeners($).catch(() => undefined)
-  return { env: { ctx, look, opens }, paths }
+  const { editor } = await machineOf($)
+  const lineHref = (abs: string, at: Place) =>
+    editor && isEditable(abs) && resolvePath(known.get(abs)?.real ?? '', ctx) !== undefined ? editorUrl(editor.scheme, abs, at) : undefined
+  return { env: { ctx, look, opens, lineHref }, paths }
 }
 
 /**
@@ -159,6 +210,37 @@ async function openPath($: EngineInterface, abs: string, how: 'file' | 'folder' 
   }
   const result = await run().catch(() => undefined)
   if (result?.exitCode !== 0) $.ui.toast(`Could not open ${abs}`)
+}
+
+/** Opens a file in the editor at a line. The editor shows a file and never runs it. */
+async function openAtLine($: EngineInterface, editor: Editor, abs: string, at: Place) {
+  const { os } = await machineOf($)
+  const place = `:${at.line}${at.column === undefined ? '' : `:${at.column}`}`
+  const run = () =>
+    os === 'windows'
+      ? powershell($, "Start-Process -FilePath $env:CLICKABLE_EDITOR -ArgumentList ('--goto ' + [char]34 + $env:CLICKABLE_PATH + [char]34) -ErrorAction Stop", {
+          CLICKABLE_EDITOR: editor.exe.replaceAll('/', '\\'),
+          CLICKABLE_PATH: abs.replaceAll('/', '\\') + place,
+        })
+      : $.process.run([editor.exe, '--goto', abs + place], { cwd: '/' })
+  const result = await run().catch(() => undefined)
+  if (result?.exitCode !== 0) $.ui.toast(`Could not open ${abs}${place}`)
+}
+
+/**
+ * Whether Claude Code itself would show the session's files beside the chat:
+ * fullscreen, a wide window, not VS Code's terminal, inside a git repository.
+ */
+async function hasPanel($: EngineInterface, cwd: string | undefined, columns: number): Promise<boolean> {
+  if (!settings.isPanelOn || cwd === undefined || Math.max(windowColumns, columns) < PANEL_COLUMNS) return false
+  if ((await machineOf($)).isInVsCode) return false
+  const gits: string[] = []
+  for (let dir = cwd; ; dir = parentOf(dir)) {
+    gits.push(`${dir.replace(/\/$/, '')}/.git`)
+    if (parentOf(dir) === dir || dir.endsWith('/')) break
+  }
+  await lookUp($, gits)
+  return gits.some(git => known.get(git)?.kind !== undefined)
 }
 
 const isLinked = (lines: Part[][]) => lines.some(parts => parts.some(part => part.url !== undefined))
@@ -192,14 +274,44 @@ function codeRows(lines: Part[][]): (Part[] | string)[] {
   return rows
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  settings = { isPanelOn: options.show_in_panel !== false, editor: String(options.editor ?? 'vscode') }
+  machine = undefined
+
+  on('ui.render', { component: 'Underlay' }, ($, e, next) => {
+    windowColumns = e.props.columns
+    return next(e)
+  })
+
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const { text } = e.props
     if (e.surface !== 'terminal' || !/[\\/]/.test(text) || hasControls(text)) return next(e)
 
-    const { env, paths } = await prepare($, text, e.requestId, false)
-    const { ctx, look, opens } = env
+    const { env: base, paths } = await prepare($, text, e.requestId, false)
+    const { ctx, look, opens } = base
+    const { editor } = await machineOf($)
     const isFullscreen = e.viewport?.isFullscreen === true && !e.props.isSummary
+
+    // In fullscreen a click reaches the mod, except on the names left to Claude
+    // Code: it shows those files beside the chat, at the line after `#L`. The
+    // `?` keeps the line out of the path a terminal opens on Ctrl+click.
+    const cwd = resolvePath('.', ctx)
+    const isBeside = isFullscreen && (await hasPanel($, cwd, e.viewport?.columns ?? 0))
+    const same = (path: string) => (ctx.os === 'windows' ? path.toLowerCase() : path)
+    const isInProject = (abs: string) => cwd !== undefined && same(abs).startsWith(`${same(cwd).replace(/\/$/, '')}/`)
+    const leftToPanel = new Set<string>()
+    const env: Env = !isFullscreen
+      ? base
+      : {
+          ...base,
+          fileHref: (abs, at) => {
+            if (!isBeside || !isInProject(abs) || !isText(abs)) return fileUrl(abs, 'file')
+            const url = `${fileUrl(abs, 'file')}${at ? `?#L${at.line}` : ''}`
+            leftToPanel.add(url)
+            return url
+          },
+          lineHref: (abs, at) => (base.lineHref?.(abs, at) === undefined ? undefined : `${fileUrl(abs, 'file')}?edit#L${at.line}${at.column === undefined ? '' : `:${at.column}`}`),
+        }
     const drawn = rewrite(text, env)
     if (drawn === text) return next(e)
     if (!isFullscreen) return next({ ...e, props: { ...e.props, text: drawn } })
@@ -211,11 +323,16 @@ export const register: Register = on => {
       if (kind === undefined || (kind === 'dir' && opens(path, kind))) continue
       files.set(parentOf(path), [...(files.get(parentOf(path)) ?? []), path])
     }
-    const links = [...drawn.matchAll(/\]\((file:\/\/[^)]*)\)/g)].map(m => m[1]!)
+    const links = [...new Set([...drawn.matchAll(/\]\((file:\/\/[^)]*)\)/g)].map(m => m[1]!))].filter(url => !leftToPanel.has(url)).slice(0, 256)
     const { Box, Link, Markdown, Text } = $.ui.resolve(e)
     const onLinkPress = async (link: { href: string }) => {
-      const target = pathOfUrl(link.href, ctx)
+      const [, url = '', line, column] = /^([^?#]*)(?:\?edit#L(\d+)(?::(\d+))?)?/.exec(link.href) ?? []
+      const target = pathOfUrl(url, ctx)
       if (target === undefined) return
+      if (line !== undefined) {
+        if (editor) await openAtLine($, editor, target, { line: Number(line), column: column === undefined ? undefined : Number(column) })
+        return
+      }
       const [file, ...more] = files.get(target) ?? []
       if (file !== undefined && more.length === 0) return openPath($, file, 'select')
       const kind = file === undefined ? look(target) : 'dir'
@@ -235,7 +352,11 @@ export const register: Register = on => {
       }
       body.push(
         <Box flexDirection="column" marginTop={/^\s*\n/.test(md) ? 1 : 0} marginBottom={/\n\s*$/.test(md) ? 1 : 0}>
-          <Markdown key={`reply${body.length || ''}`} text={rewrite(md, env)} pressableLinks={[...new Set(links)].slice(0, 256)} onLinkPress={onLinkPress} />
+          {links.length > 0 ? (
+            <Markdown key={`reply${body.length || ''}`} text={rewrite(md, env)} pressableLinks={links} onLinkPress={onLinkPress} />
+          ) : (
+            <Markdown text={rewrite(md, env)} />
+          )}
         </Box>,
       )
     }

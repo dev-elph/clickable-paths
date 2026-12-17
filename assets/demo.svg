@@ -1,19 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" role="img" aria-label="A Claude Code reply with three file paths. The folder part and the file name of each path are separate links.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 440" role="img" aria-label="A Claude Code reply with three file paths. The folder part, the file name and the line number of a path are separate links.">
   <style>
     text { font: 18px ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; fill: #d6d9e0; }
     .dir { fill: #7aa2f7; text-decoration: underline; }
     .file { fill: #e0af68; text-decoration: underline; }
+    .line { fill: #9ece6a; text-decoration: underline; }
     .note { font-size: 15px; }
-    .d { fill: #7aa2f7; } .f { fill: #e0af68; }
   </style>
-  <rect width="900" height="400" rx="14" fill="#16181f"/>
+  <rect width="900" height="440" rx="14" fill="#16181f"/>
   <circle cx="26" cy="24" r="6" fill="#3b3f4c"/><circle cx="46" cy="24" r="6" fill="#3b3f4c"/><circle cx="66" cy="24" r="6" fill="#3b3f4c"/>
   <text x="36" y="82" xml:space="preserve">● The report is ready, and the failing test is fixed:</text>
   <text x="58" y="136" xml:space="preserve"><tspan class="dir">C:\work\reports\</tspan><tspan class="file">q3.md</tspan></text>
-  <text x="58" y="178" xml:space="preserve"><tspan class="dir">src/parser/</tspan><tspan class="file">tokens.ts</tspan>:42</text>
+  <text x="58" y="178" xml:space="preserve"><tspan class="dir">src/parser/</tspan><tspan class="file">tokens.ts</tspan><tspan class="line">:42</tspan></text>
   <text x="58" y="220" xml:space="preserve">git add <tspan class="dir">../shared/</tspan><tspan class="file">index.ts</tspan></text>
   <line x1="36" y1="262" x2="864" y2="262" stroke="#2a2d38"/>
   <rect x="36" y="290" width="14" height="14" rx="3" fill="#7aa2f7"/><text class="note" x="62" y="303">click the folder part: the folder opens</text>
   <rect x="36" y="324" width="14" height="14" rx="3" fill="#e0af68"/><text class="note" x="62" y="337">click the name: the file opens</text>
-  <text class="note" x="36" y="374" fill-opacity="0.6">Colored here to show the two links. In your terminal the text looks the same as before.</text>
+  <rect x="36" y="358" width="14" height="14" rx="3" fill="#9ece6a"/><text class="note" x="62" y="371">click the line number: your editor opens at that line</text>
+  <text class="note" x="36" y="412" fill-opacity="0.6">Colored here to show the links. In your terminal the text reads the same as before.</text>
 </svg>

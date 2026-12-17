@@ -2,11 +2,11 @@
 
 [![test](https://github.com/dev-elph/clickable-paths/actions/workflows/test.yml/badge.svg)](https://github.com/dev-elph/clickable-paths/actions/workflows/test.yml)
 
-**A Claude Code mod that turns the file paths in Claude's replies into links. Click the folder part to open the folder, click the name to open the file.**
+**A Claude Code mod that turns the file paths in Claude's replies into links. Click the folder part to open the folder, the name to open the file, the line number to open your editor at that line.**
 
-![A reply with three paths, each split into a folder link and a file link](assets/demo.svg)
+![A reply with three paths, split into links to the folder, the file and the line](assets/demo.svg)
 
-Claude Code prints most paths as plain text. Some terminals, such as iTerm2 and Ghostty, find paths in that text by themselves. Windows Terminal only finds web addresses, so there you end up copying paths by hand ([anthropics/claude-code#79839](https://github.com/anthropics/claude-code/issues/79839)).
+Claude Code can show a file beside the chat when you click its path, but only in fullscreen, in a window at least 110 columns wide, inside a git repository, for files of that project. On Windows it finds relative paths such as `src/main.ts`, but not `C:\...`. The main screen, folders and files of other projects are plain text. Some terminals, such as iTerm2 and Ghostty, find paths in that text by themselves. Windows Terminal only finds web addresses, so there you end up copying paths by hand ([anthropics/claude-code#79839](https://github.com/anthropics/claude-code/issues/79839)).
 
 This mod makes the links itself, so they work in any terminal that supports hyperlinks. No character of the reply changes.
 
@@ -38,7 +38,7 @@ Start a new session, or run `/reload-plugins` in an open one. To turn it off: `c
 - **Only paths that exist.** Each one is checked on disk first, so `and/or` stays text and there are no dead links.
 - **In prose, tables, `inline code` and code blocks**, including paths inside a command such as `git add src/main.ts`.
 - **With spaces and accents** in their names.
-- **With a line number.** In `main.ts:42` the number stays next to the link.
+- **With a line number.** In `main.ts:42` the number is a link of its own, if your editor (VS Code unless you [choose another](#settings)) is installed.
 - **Existing markdown links to files** get a full address, because a terminal cannot resolve a relative one.
 
 ## What a click does
@@ -46,16 +46,29 @@ Start a new session, or run `/reload-plugins` in an open one. To turn it off: `c
 | | Main screen | Fullscreen (`/tui fullscreen`) |
 | --- | --- | --- |
 | How | Ctrl+click (Cmd+click on macOS) | click |
-| File name | opens the file | opens the file |
+| File name | opens the file | shows a file of your project in Claude Code's own panel, if the window is wide enough for it; otherwise opens the file |
+| Line number | opens your editor at the line | the same |
 | Folder part | opens the folder | opens the folder, with the file selected if it is the only one the reply names there |
-| In a code block | the same | Ctrl+click, which shows the file in your file manager |
+| In a code block | the same | Ctrl+click; a plain click on a file of your project shows the panel |
+
+In fullscreen, click once: a double click selects the text. Where the panel opens, Ctrl+click still opens the file itself in Windows Terminal.
+
+## Settings
+
+In Claude Code, run `/config`:
+
+| Setting | Values |
+| --- | --- |
+| Show project files in the panel | `true` (default), or `false` to always open the file itself |
+| Editor for line numbers | `vscode` (default), `cursor`, or `none` |
 
 ## Safety
 
 A reply can name any file, including one planted in a repository you just cloned. So a click must never run anything:
 
 - **Only known file types open**: documents, data, source code, images, audio and video. For everything else, such as `.exe`, `.bat`, `.msi`, `.app`, `.csproj`, archives or an unknown type, only the folder is a link.
-- **Files without an extension are never linked.** Asked to open `LICENSE`, Windows runs a `LICENSE.exe` lying beside it.
+- **The name of a file without an extension is never a link.** Asked to open `LICENSE`, Windows runs a `LICENSE.exe` lying beside it.
+- **A line number goes to your editor**, which shows a file and never runs it. So `build.sh:12` has a link even where `build.sh` has none.
 - **Scripts are linked only when that is safe.** On Windows the mod asks the system what opens `.js`, `.py`, `.sh` and other script types. If it is an interpreter, only the folder is a link.
 - **Links on disk are followed first.** A `notes.md` that leads to a program or to a server is not linked.
 - **Network paths are skipped.** Checking `\\server\share` would contact another computer.
@@ -68,13 +81,14 @@ Found a way around this? Please [report it privately](https://github.com/dev-elp
 ## Limits
 
 - Only Claude's replies are covered, not the output of tools.
-- The file opens in its default program, not at the line named.
+- Your terminal may ask before it opens the editor for a line number.
+- The Cursor setting has not been tried with Cursor itself.
 - In a code block, lines with a path lose their syntax colors. A code block inside a list gets no links.
 - Clicking has been tested on Windows 11 with Claude Code 2.1.351. On macOS and Linux only the automated tests have been run. [Reports are welcome](https://github.com/dev-elph/clickable-paths/issues).
 
 ## How it works
 
-The mod hooks `ui.render` for `AssistantMessage` and `CodeBlock`. It finds path-like text, resolves it against the session's working directory, checks it on disk and hands the engine the same text with `file://` links in it. Claude Code then writes them as [OSC 8 hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda).
+The mod hooks `ui.render` for `AssistantMessage` and `CodeBlock`. It finds path-like text, resolves it against the session's working directory, checks it on disk and hands the engine the same text with `file://` and `vscode://` links in it. Claude Code then writes them as [OSC 8 hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda). In fullscreen, clicks come to the mod, which opens the file, folder or editor itself.
 
 - [`hooks/paths.ts`](hooks/paths.ts): finding, resolving and splitting paths. No engine calls.
 - [`hooks/register.tsx`](hooks/register.tsx): disk checks, drawing and clicks.

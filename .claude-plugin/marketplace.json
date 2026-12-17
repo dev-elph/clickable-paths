@@ -6,7 +6,7 @@
     {
       "name": "clickable-paths",
       "source": "./",
-      "description": "File paths in Claude's replies become links: open the file, or its folder."
+      "description": "File paths in Claude's replies become links: open the file, its folder, or your editor at the line."
     }
   ]
 }
