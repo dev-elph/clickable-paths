@@ -1,0 +1,237 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { candidates, codeLine, fileUrl, pathOfUrl, resolvePath, rewrite, runsOnOpen, sections } from './paths'
+import type { Ctx, Kind } from './paths'
+
+const WIN: Ctx = { os: 'windows', cwd: 'C:\\code\\app', home: 'C:\\Users\\me' }
+const MAC: Ctx = { os: 'macos', cwd: '/Users/me/app', home: '/Users/me' }
+
+const FILES: Record<string, Kind> = {
+  'C:/work': 'dir',
+  'C:/work/notes.txt': 'file',
+  'C:/work/my files/a b.txt': 'file',
+  'C:/work/Übersicht/naïve.txt': 'file',
+  'C:/work/a folder with many spaces/the naïve café résumé final.txt': 'file',
+  'C:/work/x(1).txt': 'file',
+  'C:/work/setup.bat': 'file',
+  'C:/work/script.js': 'file',
+  'C:/code/app/src/main.ts': 'file',
+  'C:/code/app/src/other.ts': 'file',
+  'C:/code/app/README.md': 'file',
+  'C:/code/lib/index.ts': 'file',
+  'C:/Users/me/.claude/CLAUDE.md': 'file',
+  '/Users/me/app/src/main.ts': 'file',
+  '/Users/me/.zshrc': 'file',
+  '/Applications/Game.app': 'dir',
+  '/Users/me/app/src': 'dir',
+}
+
+const draw = (text: string, ctx: Ctx = WIN, editable: string[] = []) =>
+  rewrite(text, {
+    ctx,
+    look: abs => FILES[abs],
+    runs: (abs, kind) => runsOnOpen(abs, kind, ctx.os, new Set(editable)),
+  })
+
+/** Two adjoining links: the folder up to the last slash, and the file name. */
+const split = (dir: string, name: string, url: string) => `[${dir}](${url.slice(0, url.lastIndexOf('/') + 1)})[${name}](${url})`
+const NOTES = 'file:///C:/work/notes.txt'
+const MAIN = 'file:///C:/code/app/src/main.ts'
+
+describe('resolvePath', () => {
+  test('every Windows spelling lands on the same file', () => {
+    for (const s of ['C:/work/notes.txt', 'C:\\work\\notes.txt', 'c:/work/notes.txt', '/C/work/notes.txt', '/c/work/notes.txt', '../../work/notes.txt', '..\\..\\work\\notes.txt']) {
+      expect(resolvePath(s, WIN)).toBe('C:/work/notes.txt')
+    }
+    expect(resolvePath('~/.claude/CLAUDE.md', WIN)).toBe('C:/Users/me/.claude/CLAUDE.md')
+    expect(resolvePath('C:/', WIN)).toBe('C:/')
+  })
+
+  test('network paths, NTFS streams and control characters are refused', () => {
+    for (const s of ['//server/x/a.txt', '\\\\server\\x\\a.txt', 'C:/a.txt:hidden', 'C:a.txt', 'C:/a\u0007.txt']) {
+      expect(resolvePath(s, WIN)).toBe(undefined)
+    }
+    expect(resolvePath('a.txt', { os: 'windows', cwd: '\\\\server\\share' })).toBe(undefined)
+    expect(resolvePath('//server/x', MAC)).toBe(undefined)
+  })
+
+  test('macOS: from the root, from home and relative', () => {
+    expect(resolvePath('/Users/me/app/src/main.ts', MAC)).toBe('/Users/me/app/src/main.ts')
+    expect(resolvePath('~/.zshrc', MAC)).toBe('/Users/me/.zshrc')
+    expect(resolvePath('./src/../src/main.ts', MAC)).toBe('/Users/me/app/src/main.ts')
+  })
+})
+
+describe('URLs', () => {
+  test('round trip with spaces, accents and parentheses', () => {
+    for (const abs of ['C:/work/my files/a b.txt', 'C:/work/Übersicht/naïve.txt', 'C:/work/x(1)#%.txt']) {
+      const url = fileUrl(abs, 'file')
+      expect(/[\s()#]/.test(url)).toBe(false)
+      expect(pathOfUrl(url, WIN)).toBe(abs)
+    }
+    expect(fileUrl('C:/work', 'dir')).toBe('file:///C:/work/')
+    expect(fileUrl('/Users/me', 'dir')).toBe('file:///Users/me/')
+    expect(pathOfUrl('file://localhost/C:/work/a.txt', WIN)).toBe('C:/work/a.txt')
+    expect(pathOfUrl('file://server/C:/work/a.txt', WIN)).toBe(undefined)
+  })
+})
+
+describe('rewrite', () => {
+  test('the Windows spellings in plain text', () => {
+    expect(draw('C:/work/notes.txt')).toBe('[C:/work/](file:///C:/work/)[notes.txt](file:///C:/work/notes.txt)')
+    expect(draw('C:\\work\\notes.txt')).toBe('[C:\\\\work\\\\](file:///C:/work/)[notes.txt](file:///C:/work/notes.txt)')
+    expect(draw('/C/work/notes.txt')).toBe(split('/C/work/', 'notes.txt', NOTES))
+    expect(draw('src/main.ts')).toBe(split('src/', 'main.ts', MAIN))
+    expect(draw('../lib/index.ts')).toBe(split('../lib/', 'index.ts', 'file:///C:/code/lib/index.ts'))
+  })
+
+  test('a folder is one link', () => {
+    expect(draw('C:/work/')).toBe('[C:/work/](file:///C:/work/)')
+    expect(draw('see C:/work.')).toBe('see [C:/work](file:///C:/work/).')
+  })
+
+  test('what does not exist is left alone', () => {
+    for (const s of ['C:/not/here.txt', 'and/or 1/2 24/7', '../nothing', '$HOME/work/notes.txt', '%TEMP%\\a.txt', 'a@b.com/x']) expect(draw(s)).toBe(s)
+  })
+
+  test('the visible text is exactly what Claude wrote', () => {
+    const shown = (s: string) => s.replace(/\[((?:[^\]\\]|\\.)*)\]\([^)]*\)/g, '$1').replace(/\\([\\_~*])/g, '$1')
+    for (const s of ['C:/work/notes.txt:42 and C:\\work\\notes.txt, ../lib/index.ts or C:/work/setup.bat.', '| src/main.ts | C:/work/ |']) {
+      expect(shown(draw(s))).toBe(s)
+    }
+  })
+
+  test('line numbers and punctuation stay outside the link', () => {
+    const notes = split('C:/work/', 'notes.txt', NOTES)
+    expect(draw('(see C:/work/notes.txt:42).')).toBe(`(see ${notes}:42).`)
+    expect(draw('C:/work/notes.txt:42:7, then')).toBe(`${notes}:42:7, then`)
+    expect(draw('**C:/work/notes.txt**')).toBe(`**${notes}**`)
+    expect(draw('C:/work/x(1).txt')).toBe(split('C:/work/', 'x(1).txt', 'file:///C:/work/x%281%29.txt'))
+  })
+
+  test('spaces and accents in names', () => {
+    expect(draw('the file C:/work/my files/a b.txt is there')).toBe(
+      `the file ${split('C:/work/my files/', 'a b.txt', 'file:///C:/work/my%20files/a%20b.txt')} is there`,
+    )
+    expect(draw('C:/work/Übersicht/naïve.txt').startsWith('[C:/work/Übersicht/](file:///C:/work/%C3%9Cbersicht/)[naïve.txt](')).toBe(true)
+  })
+
+  test('many spaces in both the folder and the file name', () => {
+    const out = draw('C:/work/a folder with many spaces/the naïve café résumé final.txt, and then more ordinary words')
+    expect(out.startsWith('[C:/work/a folder with many spaces/](file:///C:/work/a%20folder%20with%20many%20spaces/)[the naïve café résumé final.txt](')).toBe(true)
+    expect(out.endsWith('.txt), and then more ordinary words')).toBe(true)
+  })
+
+  test('a long sentence after a path does not multiply the lookups', () => {
+    expect(candidates('C:/work/notes.txt is a file with a great many different words in it and nothing more', WIN).length).toBe(6)
+  })
+
+  test('two paths on a line, apart and glued together', () => {
+    expect(draw('C:/work/notes.txt and /c/work/notes.txt')).toBe(`${split('C:/work/', 'notes.txt', NOTES)} and ${split('/c/work/', 'notes.txt', NOTES)}`)
+    expect(draw('src/main.ts,src/other.ts')).toBe(`${split('src/', 'main.ts', MAIN)},${split('src/', 'other.ts', 'file:///C:/code/app/src/other.ts')}`)
+  })
+
+  test('backticks: a path, and paths inside a command', () => {
+    const inner = split('`C:/work/`', '`notes.txt`', NOTES)
+    expect(draw('`C:\\work\\notes.txt`')).toBe(split('`C:\\work\\`', '`notes.txt`', NOTES))
+    expect(draw('`C:/work/notes.txt:3`')).toBe(inner + '`:3`')
+    expect(draw('`cat C:/work/notes.txt`')).toBe(`\`cat \`${inner}`)
+    expect(draw('`cp C:/work/notes.txt /tmp && ls`')).toBe(`\`cp \`${inner}\` /tmp && ls\``)
+    // Markdown strips one space from each side, so one is added to each.
+    expect(draw('`diff C:/work/notes.txt C:/work/notes.txt`')).toBe(`\`diff \`${inner}\` \`${inner}`)
+    expect(draw('`a C:/work/notes.txt b C:/work/notes.txt`')).toBe(`\`a \`${inner}\`  b  \`${inner}`)
+    expect(draw('`git status and/or`')).toBe('`git status and/or`')
+  })
+
+  test('code blocks are left alone, unclosed ones too', () => {
+    for (const s of ['```\nC:/work/notes.txt\n```', '```sh\nC:/work/notes.txt', '- x\n  ```\n  C:/work/notes.txt\n  ```', 'text\n\n    C:/work/notes.txt']) {
+      expect(draw(s)).toBe(s)
+    }
+    expect(draw('```\nx\n```\nC:/work/').endsWith('[C:/work/](file:///C:/work/)')).toBe(true)
+    expect(draw('- a\n    - C:/work/')).toBe('- a\n    - [C:/work/](file:///C:/work/)')
+  })
+
+  test('web links and images are left alone, links to files get a full address', () => {
+    for (const s of ['https://example.com/work', '[x](https://example.com/a/b)', '![x](C:/work/notes.txt)', '<https://example.com/a>', '[x](#section)', '[x](mailto:a@b.com)']) {
+      expect(draw(s)).toBe(s)
+    }
+    expect(draw('[CLAUDE.md:4](C:/Users/me/.claude/CLAUDE.md:4)')).toBe('[CLAUDE.md:4](file:///C:/Users/me/.claude/CLAUDE.md)')
+    expect(draw('[readme](README.md)')).toBe('[readme](file:///C:/code/app/README.md)')
+    expect(draw('file:///C:/work/notes.txt.')).toBe(split('file:///C:/work/', 'notes.txt', NOTES) + '.')
+  })
+
+  test('a link labelled with its own path is split as well', () => {
+    expect(draw('[src/main.ts:7](src/main.ts#L7)')).toBe(split('src/', 'main.ts', MAIN) + ':7')
+    expect(draw('[`src/main.ts`](src/main.ts)')).toBe(split('`src/`', '`main.ts`', MAIN))
+    expect(draw('[src/other.ts](src/main.ts)')).toBe(`[src/other.ts](${MAIN})`)
+  })
+
+  test('programs and unconfirmed scripts link to their folder only', () => {
+    expect(draw('C:/work/setup.bat')).toBe('[C:/work/](file:///C:/work/)setup.bat')
+    expect(draw('`C:/work/setup.bat`')).toBe('[`C:/work/`](file:///C:/work/)`setup.bat`')
+    expect(draw('[click](file:///C:/work/setup.bat)')).toBe('[click](file:///C:/work/)')
+    expect(draw('C:/work/script.js')).toBe('[C:/work/](file:///C:/work/)script.js')
+    expect(draw('C:/work/script.js', WIN, ['js'])).toBe(split('C:/work/', 'script.js', 'file:///C:/work/script.js'))
+  })
+
+  test('a table keeps its columns', () => {
+    expect(draw('| C:/work/ | text |')).toBe('| [C:/work/](file:///C:/work/) | text |')
+  })
+
+  test('macOS', () => {
+    expect(draw('src/main.ts:3 and ~/.zshrc', MAC)).toBe(
+      `${split('src/', 'main.ts', 'file:///Users/me/app/src/main.ts')}:3 and ${split('\\~/', '.zshrc', 'file:///Users/me/.zshrc')}`,
+    )
+    expect(draw('./src', MAC)).toBe('[./src](file:///Users/me/app/src/)')
+    expect(draw('/Applications/Game.app', MAC)).toBe('[/Applications/](file:///Applications/)Game.app')
+  })
+})
+
+describe('runsOnOpen', () => {
+  test('ignores case and a trailing dot', () => {
+    for (const f of ['C:/a.EXE', 'C:/a.exe.', 'C:/a.txt.lnk', 'C:/a.py']) expect(runsOnOpen(f, 'file', 'windows', new Set())).toBe(true)
+    for (const f of ['C:/a.txt', 'C:/Makefile', 'C:/a.md']) expect(runsOnOpen(f, 'file', 'windows', new Set())).toBe(false)
+    expect(runsOnOpen('/x/bin/program', 'file', 'macos', new Set())).toBe(true)
+    expect(runsOnOpen('/x/Makefile', 'file', 'macos', new Set())).toBe(false)
+  })
+
+  test('a folder is no program, except an .app bundle on macOS', () => {
+    expect(runsOnOpen('/x/src', 'dir', 'macos', new Set())).toBe(false)
+    expect(runsOnOpen('C:/x/highlight.js', 'dir', 'windows', new Set())).toBe(false)
+    expect(runsOnOpen('/Applications/Game.app', 'dir', 'macos', new Set())).toBe(true)
+  })
+})
+
+describe('codeLine', () => {
+  const line = (s: string) => codeLine(s, { ctx: WIN, look: abs => FILES[abs], runs: (abs, kind) => runsOnOpen(abs, kind, 'windows', new Set()) })
+
+  test('splits a line of code into text and links, changing no character', () => {
+    expect(line('  cat "C:/work/notes.txt" > src/main.ts  # x')).toEqual([
+      { text: '  cat "' },
+      { text: 'C:/work/', url: 'file:///C:/work/' },
+      { text: 'notes.txt', url: NOTES },
+      { text: '" > ' },
+      { text: 'src/', url: 'file:///C:/code/app/src/' },
+      { text: 'main.ts', url: MAIN },
+      { text: '  # x' },
+    ])
+    expect(line('C:\\work\\setup.bat:3')).toEqual([{ text: 'C:\\work\\', url: 'file:///C:/work/' }, { text: 'setup.bat' }, { text: ':3' }])
+  })
+
+  test('a web address is not a path', () => {
+    for (const s of ['const x = a / b', '', 'curl https://example.com/src/main.ts']) expect(line(s).some(p => p.url !== undefined)).toBe(false)
+  })
+})
+
+describe('sections', () => {
+  test('code blocks at column 0, everything else together', () => {
+    const text = 'a\n\n```sh\nls\n\n# x\n```\nb\n~~~\n```\n~~~\n- l\n  ```\n  code\n  ```\n```\nunclosed'
+    const parts = sections(text)
+    expect(parts.map(p => p.code?.source)).toEqual([undefined, 'ls\n\n# x', undefined, '```', undefined])
+    expect(parts.map(p => p.text).join('\n')).toBe(text)
+  })
+})
+
+test('candidates lists what rewrite will ask about', () => {
+  expect(candidates('`C:/work/notes.txt` and src/main.ts:4', WIN)).toEqual(['C:/work/notes.txt', 'C:/code/app/src/main.ts'])
+})

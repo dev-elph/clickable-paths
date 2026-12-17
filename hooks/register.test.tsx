@@ -1,0 +1,205 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { editableOf } from './register'
+
+type Call = { argv: readonly string[]; path: string | undefined }
+
+/** Stands in for a computer: its system, files and the programs it starts. */
+function computer(on: On, options: { sysname?: string; files?: Record<string, 'file' | 'dir'>; openers?: string; exitCode?: number } = {}) {
+  const { sysname = 'Windows_NT', files = { 'C:/work/a b.txt': 'file', 'C:/work/x.js': 'file', 'C:/work/setup.bat': 'file', 'C:/work': 'dir' }, openers = '', exitCode = 0 } = options
+  const calls: Call[] = []
+  const toasts: string[] = []
+  const at = { cwd: sysname === 'Windows_NT' ? 'C:\\work' : '/w' }
+  mock.clock(on)
+  mock.env(on, { USERPROFILE: 'C:\\Users\\me', HOME: '/home/me', SystemRoot: 'C:\\Windows' })
+  on('session.machine', () => ({ value: { sysname, release: '1', machine: 'x86_64', packageManagers: [], runtimes: [] } }))
+  on('session.cwd', () => ({ value: at.cwd }))
+  on('fs.stat', (_, e) => {
+    // The engine spells a path its host's way: a drive letter and backslashes on
+    // Windows, the host's working directory in front of `C:/` elsewhere.
+    const path = e.path.replaceAll('\\', '/')
+    const name = Object.keys(files).find(file => path === file || path.endsWith(file.startsWith('/') ? file : `/${file}`))
+    if (name === undefined) throw new Error('ENOENT')
+    return { value: { kind: files[name]!, size: 1, mtimeMs: 1, isLink: false, version: 1 } }
+  })
+  on('process.run', (_, e) => {
+    const isQuestion = e.init?.env?.CLICKABLE_TYPES !== undefined
+    if (!isQuestion) calls.push({ argv: e.argv, path: e.init?.env?.CLICKABLE_PATH })
+    return { value: { exitCode: isQuestion ? 0 : exitCode, stdout: isQuestion ? openers : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text))
+    return { value: undefined }
+  })
+  return { calls, toasts, at }
+}
+
+/** Stands in for the engine's own drawing and records what it was given. */
+function engine(on: On): string[] {
+  const seen: string[] = []
+  on('ui.render', ($, e) => {
+    if (e.component === 'AssistantMessage') seen.push(e.props.text)
+    if (e.component === 'CodeBlock') seen.push(e.props.source)
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  return seen
+}
+
+const reply = (text: string, isFullscreen: boolean, surface: 'terminal' | 'desktop' = 'terminal') =>
+  ({
+    plugin: 'clickable-paths',
+    surface,
+    component: 'AssistantMessage',
+    requestId: 'r1',
+    viewport: { columns: 120, rows: 40, isFullscreen },
+    props: { text, isFirstOfReply: true },
+  }) as const
+
+describe('main screen', () => {
+  test('the engine draws the text with links in it', async ($, on) => {
+    computer(on)
+    const seen = engine(on)
+    await (await $.ui.mount(reply('File C:\\work\\a b.txt is ready', false))).unmount()
+    expect(seen.at(-1)).toBe('File [C:\\\\work\\\\](file:///C:/work/)[a b.txt](file:///C:/work/a%20b.txt) is ready')
+  })
+
+  test('without an existing path, and off the terminal, the text is untouched', async ($, on) => {
+    computer(on)
+    const seen = engine(on)
+    await (await $.ui.mount(reply('and/or C:/not/here.txt', false))).unmount()
+    await (await $.ui.mount(reply('C:/work/a b.txt', false, 'desktop'))).unmount()
+    expect(seen).toEqual(['and/or C:/not/here.txt', 'C:/work/a b.txt'])
+  })
+})
+
+describe('fullscreen', () => {
+  test('a click on the name opens the file, on the folder selects it there', async ($, on) => {
+    const { calls, toasts } = computer(on)
+    const ui = await $.ui.mount(reply('C:/work/a b.txt', true))
+    await ui.press({ key: 'reply', link: { href: 'file:///C:/work/a%20b.txt' } })
+    await ui.press({ key: 'reply', link: { href: 'file:///C:/work/' } })
+    expect(calls.map(c => c.path)).toEqual(['C:\\work\\a b.txt', 'C:\\work\\a b.txt'])
+    expect(calls[0]!.argv[0]).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+    expect(calls[0]!.argv.at(-1)).toMatch(/^Invoke-Item -LiteralPath/)
+    expect(calls[1]!.argv.at(-1)).toMatch(/\/select,/)
+    expect(toasts).toEqual([])
+    await ui.unmount()
+  })
+
+  test('several files of one folder: a click opens it and selects none', async ($, on) => {
+    const { calls } = computer(on)
+    const ui = await $.ui.mount(reply('C:/work/a b.txt\nC:/work/x.js', true))
+    await ui.press({ key: 'reply', link: { href: 'file:///C:/work/' } })
+    expect(calls.map(c => c.path)).toEqual(['C:\\work'])
+    expect(calls[0]!.argv.at(-1)).toMatch(/^Invoke-Item/)
+    await ui.unmount()
+  })
+
+  test('a .bat file: no link leads to it, a click on the folder only selects it', async ($, on) => {
+    const { calls } = computer(on)
+    const ui = await $.ui.mount(reply('C:/work/setup.bat', true))
+    expect((await ui.find({ key: 'reply' }))?.text).toBe('[C:/work/](file:///C:/work/)setup.bat')
+    await ui.press({ key: 'reply', link: { href: 'file:///C:/work/' } })
+    expect(calls.map(c => c.path)).toEqual(['C:\\work\\setup.bat'])
+    expect(calls[0]!.argv.at(-1)).toMatch(/\/select,/)
+    await ui.unmount()
+  })
+
+  test('a code block between paragraphs gets links as well', async ($, on) => {
+    computer(on)
+    const ui = await $.ui.mount(reply('File C:/work/x.js\n\n```sh\nls\n\ncat "C:/work/a b.txt"\n```\n\nDone C:/work/x.js', true))
+    // The test kit reads a link as its address and its text together.
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.text)).toEqual(['file:///C:/work/' + 'C:/work/', 'file:///C:/work/a%20b.txt' + 'a b.txt'])
+    expect((await ui.findAll({ type: 'Markdown' })).map(m => m.text)).toEqual([
+      'File [C:/work/](file:///C:/work/)x.js\n',
+      '```sh\nls\n```',
+      '\nDone [C:/work/](file:///C:/work/)x.js',
+    ])
+    await ui.unmount()
+  })
+
+  test('a failed open says so', async ($, on) => {
+    const { toasts } = computer(on, { exitCode: 1 })
+    const ui = await $.ui.mount(reply('C:/work/a b.txt', true))
+    await ui.press({ key: 'reply', link: { href: 'file:///C:/work/a%20b.txt' } })
+    expect(toasts).toEqual(['Could not open C:/work/a b.txt'])
+    await ui.unmount()
+  })
+
+  test('macOS uses open and open -R', async ($, on) => {
+    const { calls } = computer(on, { sysname: 'Darwin', files: { '/w/src/a.ts': 'file' } })
+    const ui = await $.ui.mount(reply('src/a.ts', true))
+    await ui.press({ key: 'reply', link: { href: 'file:///w/src/a.ts' } })
+    await ui.press({ key: 'reply', link: { href: 'file:///w/src/' } })
+    expect(calls.map(c => c.argv)).toEqual([['/usr/bin/open', '/w/src/a.ts'], ['/usr/bin/open', '-R', '/w/src/a.ts']])
+    await ui.unmount()
+  })
+})
+
+describe('code block', () => {
+  const block = (source: string, isClosed = true) =>
+    ({
+      plugin: 'clickable-paths',
+      surface: 'terminal',
+      component: 'CodeBlock',
+      requestId: 'b1',
+      viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { language: 'sh', source, isClosed },
+    }) as const
+
+  test('lines with a path get links, the engine colors the rest', async ($, on) => {
+    computer(on)
+    const sources = engine(on)
+    const ui = await $.ui.mount(block('# a\nls\ncat C:/work/x.js # b\necho'))
+    expect(sources).toEqual(['# a\nls', 'echo'])
+    expect(await ui.find({ type: 'Text', text: /^cat .*x\.js # b$/ })).toBeDefined()
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.text)).toEqual(['file:///C:/work/' + 'C:/work/'])
+    await ui.unmount()
+  })
+
+  test('the engine draws a block without existing paths, and one still streaming', async ($, on) => {
+    computer(on)
+    const sources = engine(on)
+    await (await $.ui.mount(block('cat C:/not/here.txt'))).unmount()
+    await (await $.ui.mount(block('', false))).unmount()
+    expect(sources).toEqual(['cat C:/not/here.txt', ''])
+  })
+})
+
+describe('scripts', () => {
+  const ANSWER = [
+    'js=C:\\Windows\\system32\\OpenWith.exe "%1"',
+    'py="C:\\Program Files\\Microsoft VS Code\\Code.exe" "%1"',
+    'ps1="C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad\\Notepad\\Notepad.exe"',
+    'sh="C:\\Program Files\\Git\\git-bash.exe" --no-cd "%L" %*',
+    'rb=C:\\Windows\\System32\\WScript.exe "%1" %*',
+    'pl="%1" %*',
+    'php=',
+    'jar="C:\\Program Files\\Java\\bin\\javaw.exe" -jar "%1"',
+    'pyw="C:\\Windows\\py.exe" "%L" %*',
+  ].join('\r\n')
+
+  test('an editor and "Open with" count, an interpreter and no answer do not', () => {
+    expect(editableOf(ANSWER)).toEqual(['js', 'py', 'ps1'])
+  })
+
+  test('a .js file is linked only once the system has answered', async ($, on) => {
+    computer(on, { openers: ANSWER })
+    const seen = engine(on)
+    await (await $.ui.mount(reply('C:/work/x.js', false))).unmount()
+    expect(seen[0]).toBe('[C:/work/](file:///C:/work/)x.js')
+    await (await $.ui.mount(reply('C:/work/x.js', false))).unmount()
+    expect(seen.at(-1)).toBe('[C:/work/](file:///C:/work/)[x.js](file:///C:/work/x.js)')
+  })
+})
+
+test('a cd during the session breaks no earlier reply', async ($, on) => {
+  const { at } = computer(on)
+  const seen = engine(on)
+  await (await $.ui.mount(reply('./x.js', false))).unmount()
+  at.cwd = 'C:\\elsewhere'
+  await (await $.ui.mount(reply('./x.js', false))).unmount()
+  expect(seen.at(-1)).toMatch(/file:\/\/\/C:\/work\//)
+})
