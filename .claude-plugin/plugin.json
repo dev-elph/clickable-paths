@@ -6,6 +6,7 @@
   "homepage": "https://github.com/dev-elph/clickable-paths",
   "repository": "https://github.com/dev-elph/clickable-paths",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": ["mod", "links", "paths", "terminal", "windows", "hyperlinks", "osc8"],
   "userConfig": {
     "show_in_panel": {
