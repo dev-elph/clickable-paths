@@ -53,6 +53,17 @@ Start a new session, or run `/reload-plugins` in an open one. To turn it off: `c
 
 In fullscreen, click once: a double click selects the text. Where the panel opens, Ctrl+click still opens the file itself in Windows Terminal.
 
+### Apple Terminal
+
+If you see addresses in parentheses, such as `paths.ts (file:///Users/...)`, Claude Code has decided that your terminal has no hyperlinks. It does so in Apple Terminal, where a click then does nothing. Turn the links on when you start Claude Code, and use fullscreen:
+
+```
+FORCE_HYPERLINK=1 claude
+/tui fullscreen
+```
+
+Then click without Cmd. On the main screen the links look right, but Apple Terminal does not open them. iTerm2 and the terminal of VS Code need none of this.
+
 ## Settings
 
 In Claude Code, run `/config`:
@@ -81,10 +92,11 @@ Found a way around this? Please [report it privately](https://github.com/dev-elp
 ## Limits
 
 - Only Claude's replies are covered, not the output of tools.
+- In the terminal of VS Code on macOS, files and folders open in VS Code itself.
 - Your terminal may ask before it opens the editor for a line number.
 - The Cursor setting has not been tried with Cursor itself.
 - In a code block, lines with a path lose their syntax colors. A code block inside a list gets no links.
-- Clicking has been tested on Windows 11 with Claude Code 2.1.351. On macOS and Linux only the automated tests have been run. [Reports are welcome](https://github.com/dev-elph/clickable-paths/issues).
+- Clicking has been tested with Claude Code 2.1.351 on Windows 11 and on macOS 26.2, in iTerm2 3.7.10, [Apple Terminal](#apple-terminal) (fullscreen only) and the terminal of VS Code. On Linux only the automated tests have been run. [Reports are welcome](https://github.com/dev-elph/clickable-paths/issues).
 
 ## How it works
 
