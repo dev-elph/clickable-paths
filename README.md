@@ -119,6 +119,10 @@ claude plugin validate .
 claude plugin test .
 ```
 
+## Changelog
+
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 [MIT](LICENSE)
