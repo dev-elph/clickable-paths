@@ -6,6 +6,8 @@
 
 ![A reply with three paths, split into links to the folder, the file and the line](assets/demo.svg)
 
+**Website: [clickable-paths.elph.dev](https://clickable-paths.elph.dev)**
+
 Claude Code can show a file beside the chat when you click its path, but only in fullscreen, in a window at least 110 columns wide, inside a git repository, for files of that project. On Windows it finds relative paths such as `src/main.ts`, but not `C:\...`. The main screen, folders and files of other projects are plain text. Some terminals, such as iTerm2 and Ghostty, find paths in that text by themselves. Windows Terminal only finds web addresses, so there you end up copying paths by hand ([anthropics/claude-code#79839](https://github.com/anthropics/claude-code/issues/79839)).
 
 This mod makes the links itself, so they work in any terminal that supports hyperlinks. No character of the reply changes.
