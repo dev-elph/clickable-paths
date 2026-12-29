@@ -19,395 +19,339 @@
 <link rel="icon" type="image/png" href="assets/icon.png">
 <link rel="apple-touch-icon" href="assets/icon.png">
 <style>
-/* The page is set the way a terminal sets a reply: one monospace face (the
-   visitor's own), one size, and structure made of indents, blank lines and
-   weight. The three colors are those of the mod's icon. */
+/* Colors are those of the mod's icon: a dark terminal and the three parts of a
+   path. Paragraphs use the system sans face; paths, commands and headings use
+   the visitor's own monospace face. */
 :root {
   --bg: #16181D;
-  --raised: #22252E;
+  --panel: #1E2129;
   --rule: #343844;
-  --text: #D6D9E0;
+  --text: #D0D4DC;
   --bright: #FFFFFF;
-  --dim: #9BA1B0;
+  --dim: #A3A9B7;
   --dir: #7AA2F7;
   --file: #E0AF68;
   --line: #9ECE6A;
-  --lh: 24px;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--bg); }
-body {
-  margin: 0;
-  font: 400 15px/var(--lh) ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
-  color: var(--text);
-  background: var(--bg);
-  font-variant-ligatures: none;
-}
-h1, h2, p, ul, ol { margin: 0; padding: 0; font: inherit; }
+body { margin: 0; font: 400 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--text); background: var(--bg); }
+h1, h2, h3, p, ul, ol, figure { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-code { font: inherit; color: var(--bright); }
-strong, h1, h2 { font-weight: 700; color: var(--bright); }
+h1, h2, h3 { font-family: var(--mono); font-weight: 700; color: var(--bright); letter-spacing: -.02em; font-variant-ligatures: none; }
+code, kbd { font: .92em var(--mono); color: var(--bright); font-variant-ligatures: none; }
+kbd { padding: 1px 6px; border: 1px solid var(--rule); border-radius: 5px; white-space: nowrap; }
+strong { font-weight: 650; color: var(--bright); }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-a:hover { color: var(--bright); }
-:focus-visible { outline: 2px solid var(--bright); outline-offset: 2px; }
+a { color: var(--bright); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--bright); outline-offset: 3px; border-radius: 3px; }
 [hidden] { display: none !important; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.nb { white-space: nowrap; }
-.dim { color: var(--dim); }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 18px; }
 
-/* ---------- the three parts of a path ---------- */
+/* the three parts of a path */
 .d { color: var(--dir); }
 .f { color: var(--file); }
 .n { color: var(--line); }
-a.d:hover, a.f:hover, a.n:hover { color: var(--bright); }
-/* A path on a line of its own: each part is tall enough for a finger. */
-.p { display: inline-block; padding: 10px 0; line-height: var(--lh); }
-.p.end { padding-right: 3ch; }
-/* A piece that is not a link. With scripts on it becomes a button that says why. */
-.js .no { cursor: pointer; }
-/* The same text as a terminal draws it: no colors, no underlines. The links stay. */
-.bare a.d, .bare a.f, .bare a.n { color: inherit; text-decoration: none; }
-.bare a.d:hover, .bare a.f:hover, .bare a.n:hover { text-decoration: underline; }
+.d, .f, .n { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 
-/* ---------- the reply ---------- */
-.reply { padding: 20px 12px 28px; }
-.reply > * + * { margin-top: var(--lh); }
-.name { display: flex; align-items: center; gap: 12px; }
-.name img { display: block; width: 48px; height: 48px; flex: none; }
-.name p { color: var(--dim); }
-.name a { display: inline-block; padding: 10px 0; margin: -10px 0; }
-.name a + a { margin-left: 2ch; }
-.cmdlabel + .cmd { margin-top: 6px; }
-.cmd { display: flex; align-items: stretch; border: 1px solid var(--rule); background: var(--raised); }
-.cmd code { flex: 1; min-width: 0; align-self: center; padding: 10px 1.5ch; overflow-wrap: anywhere; }
+/* ---------- top bar ---------- */
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; padding-bottom: 10px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font: 700 16px var(--mono); text-decoration: none; }
+.brand img { display: block; width: 32px; height: 32px; }
+.top ul { display: flex; gap: 4px 22px; }
+.top li a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; color: var(--text); text-decoration: none; }
+.top li a:hover { color: var(--bright); text-decoration: underline; }
+.top .wide { display: none; }
+
+/* ---------- first screen ---------- */
+.hero .wrap { padding-top: 22px; padding-bottom: 56px; }
+.hero h1 { font-size: 29px; line-height: 1.15; }
+.lead { margin-top: 16px; font-size: 18px; max-width: 34em; }
+.cmd { display: flex; align-items: stretch; max-width: 600px; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.cmd code { flex: 1; min-width: 0; align-self: center; padding: 12px 14px; font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .cmd code span { white-space: nowrap; }
-.copy { flex: none; min-width: 8ch; min-height: 44px; padding: 0 1ch; border-left: 1px solid var(--rule); color: var(--bright); }
-.copy:hover { background: var(--rule); }
-.copy:focus-visible { outline-offset: -4px; }
-.paths { padding-left: 2ch; }
-.paths li { white-space: nowrap; }
+.cmd code span.l { display: block; white-space: normal; }
+.copy { flex: none; min-width: 78px; min-height: 48px; padding: 0 14px; background: var(--dir); color: var(--bg); font-weight: 650; }
+.copy:hover { background: #9BB9FA; }
+.copy:focus-visible { outline-offset: -5px; outline-color: var(--bg); border-radius: 8px; }
+.hero .cmd { margin-top: 24px; }
+.meta { margin-top: 10px; font-size: 15px; color: var(--dim); }
+.meta a { display: inline-block; padding: 12px 0; margin: -12px 0 -12px 10px; }
+
+/* The demo: a piece of a reply. A part of a path, once chosen, is filled with
+   its color, and the line under it says what the click opens. */
+.demo { margin-top: 36px; }
+.term { border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); padding: 16px 16px 6px; font: 15px/26px var(--mono); font-variant-ligatures: none; color: var(--text); }
+.term .say { margin-bottom: 2px; }
+.term .say .pt { margin: -9px 0; }
+.term .row { padding-left: 2ch; white-space: nowrap; }
+.pt { display: inline-block; padding: 9px 0; line-height: 26px; font: inherit; -webkit-tap-highlight-color: transparent; }
+.pt.last { padding-right: 20px; }
+.pt.t { color: inherit; text-decoration: none; }
+.js .pt { cursor: pointer; }
+.pt > i { font-style: normal; border-radius: 3px; padding: 3px 0; }
+.pt.on { text-decoration: none; }
+.pt.on > i { color: var(--bg); background: currentColor; }
+.pt.d.on > i { background: var(--dir); }
+.pt.f.on > i { background: var(--file); }
+.pt.n.on > i { background: var(--line); }
+.pt.t.on > i { background: var(--text); }
+.pt:focus-visible { outline: none; }
+.pt:focus-visible > i { outline: 2px solid var(--bright); outline-offset: 2px; }
+.slot { text-decoration: none; min-height: 24px; margin: -4px 0 6px; padding-left: 2ch; font: 14.5px/24px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--dim); }
+.slot.d { color: var(--dir); }
+.slot.f { color: var(--file); }
+.slot.n { color: var(--line); }
+.demo figcaption { margin-top: 12px; font-size: 14.5px; line-height: 1.5; color: var(--dim); }
+
+/* ---------- features ---------- */
+.feats { border-top: 1px solid var(--rule); }
+.feat { padding: 48px 0; }
+.feat + .feat { border-top: 1px solid var(--rule); }
+.feat h2, .sec h2 { font-size: 23px; line-height: 1.2; }
+.feat p, .sec p { margin-top: 12px; max-width: 34em; }
+.fig { margin-top: 24px; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); padding: 18px 16px; font: 15px/26px var(--mono); font-variant-ligatures: none; }
+.fig li + li { margin-top: 12px; }
+.fig li > span:first-child { display: block; white-space: nowrap; }
+.fig small { display: block; font: 14.5px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--dim); }
+
 /* One path with a wire from each part to what it opens. The wires are borders,
    placed in ch units under the first character of each part. */
-.parts ul { position: relative; margin-top: -7px; }
-.parts li { position: relative; white-space: nowrap; }
-.parts li::before { content: ""; position: absolute; top: calc(var(--lh) * -1 * var(--up) - 2px); height: calc(var(--lh) * (var(--up) + .5) + 2px); width: 1.4ch; border-left: 1px solid; border-bottom: 1px solid; }
-.parts li.n { --up: 0; padding-left: 16.6ch; color: var(--line); }
-.parts li.n::before { left: 14.5ch; }
-.parts li.f { --up: 1; padding-left: 7.6ch; color: var(--file); }
-.parts li.f::before { left: 5.5ch; }
-.parts li.d { --up: 2; padding-left: 2.6ch; color: var(--dir); }
-.parts li.d::before { left: .5ch; }
-.bare .parts li { color: inherit; }
-.honest { color: var(--dim); }
-.toggle { display: none; }
-.js .toggle { display: inline-block; min-height: 44px; margin-top: 6px; padding: 0 1.5ch; border: 1px solid var(--rule); color: var(--bright); }
-.toggle:hover { background: var(--raised); }
+.wires { --lh: 28px; }
+.wires p { white-space: nowrap; }
+.wires ul { margin-top: 4px; }
+.wires li { position: relative; margin: 0 !important; line-height: var(--lh); white-space: nowrap; text-decoration: none; }
+.wires li::before { content: ""; position: absolute; top: calc(var(--lh) * -1 * var(--up) - 2px); height: calc(var(--lh) * (var(--up) + .5) + 2px); width: 1.4ch; border-left: 1px solid; border-bottom: 1px solid; }
+.wires li.n { --up: 0; padding-left: 22.5ch; }
+.wires li.n::before { left: 20.5ch; }
+.wires li.f { --up: 1; padding-left: 13.5ch; }
+.wires li.f::before { left: 11.5ch; }
+.wires li.d { --up: 2; padding-left: 2.5ch; }
+.wires li.d::before { left: .5ch; }
+.wires li b { font: 400 14.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 
-/* ---------- what opened: a folder and its files ---------- */
-.opened { padding: 0 0 12px; }
-.pane { scroll-margin-top: 0; }
-.pane + .pane { margin-top: var(--lh); }
-.bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 2ch; min-height: 44px; padding: 0 12px; background: var(--raised); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); white-space: nowrap; }
-.bar .p { padding: 10px 0; }
-.bar .f { color: var(--file); font-weight: 400; }
-.bar small { font: inherit; color: var(--dim); }
-/* The clicked part is filled with its color: blue for a folder, amber for a file, green for a line. */
-.folder:target > .bar { background: var(--dir); border-color: var(--dir); }
-.file:target > .bar { background: var(--file); border-color: var(--file); }
-.pane:target > .bar, .pane:target > .bar * { color: var(--bg); }
-.pane:target > .bar :focus-visible { outline-color: var(--bg); }
+/* ---------- install, good to know ---------- */
+.sec { padding: 52px 0; border-top: 1px solid var(--rule); }
+.steps { margin-top: 22px; counter-reset: s; max-width: 600px; }
+.steps > li { counter-increment: s; position: relative; padding-left: 44px; }
+.steps > li + li { margin-top: 20px; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: -2px; width: 30px; height: 30px; border: 1px solid var(--rule); border-radius: 50%; font: 700 15px/28px var(--mono); text-align: center; color: var(--bright); }
+.steps .cmd { margin-top: 10px; margin-left: -44px; }
+.sec h3 { margin-top: 36px; font-size: 17px; }
+.sec h3 + .cmd { margin-top: 12px; }
+.know { margin-top: 18px; max-width: 38em; }
+.know li { position: relative; padding-left: 22px; }
+.know li + li { margin-top: 12px; }
+.know li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 8px; height: 2px; background: var(--dim); }
 
-.ls { padding: 6px 12px 0; }
-.ls li { display: grid; grid-template-columns: 13ch minmax(0, 1fr); align-items: start; }
-.ls li > span:last-child { padding: 10px 0; color: var(--dim); }
-.ls .cnt { display: none; }
+/* ---------- footer ---------- */
+footer { border-top: 1px solid var(--rule); font-size: 15px; }
+footer .wrap { padding-top: 20px; padding-bottom: 36px; }
+footer ul { display: flex; flex-wrap: wrap; gap: 0 24px; }
+footer li a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text); }
+footer p { margin-top: 8px; color: var(--dim); }
 
-.lines { counter-reset: l; padding: 10px 0 0; }
-.lines > li { counter-increment: l; position: relative; min-height: var(--lh); padding: 0 12px 0 4ch; scroll-margin-top: 120px; }
-.lines > li::before { content: counter(l); position: absolute; left: 0; top: 0; width: 3ch; text-align: right; color: var(--dim); }
-.lines > li:target { background: rgba(158, 206, 106, .16); box-shadow: inset 3px 0 0 var(--line); }
-.lines > li:target::before { color: var(--line); font-weight: 700; }
-.lines h2 .dim { font-weight: 400; }
-.lines .i { padding-left: 2ch; text-indent: -2ch; }
-.lines .i::before { content: "- "; color: var(--dim); }
-.lines .c { padding-left: 2ch; overflow-wrap: anywhere; }
-.lines .c span { white-space: nowrap; }
-.lines .cmd { margin: 4px 0; }
-.kv b { display: block; font-weight: 400; color: var(--bright); }
-.kv span { display: block; padding-left: 2ch; }
-
-/* ---------- the end of the page ---------- */
-footer { padding: 14px 12px 28px; border-top: 1px solid var(--rule); }
-footer ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(15ch, 1fr)); max-width: 62ch; }
-footer li a { display: inline-block; padding: 10px 0; }
-footer p { margin-top: 10px; color: var(--dim); }
-
-/* ---------- one line at the bottom that says what the click did ---------- */
-.status { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: stretch; background: var(--text); color: var(--bg); }
-.status p { flex: 1; min-width: 0; padding: 10px 12px; }
-.status b { font-weight: 700; }
-.status button { flex: none; min-width: 8ch; min-height: 44px; padding: 0 1.5ch; border-left: 1px solid var(--bg); font-weight: 700; }
-.status :focus-visible { outline-color: var(--bg); outline-offset: -4px; }
-.status.k-d { background: var(--dir); }
-.status.k-f { background: var(--file); }
-.status.k-n { background: var(--line); }
-.said body { padding-bottom: 96px; }
-
+@media (min-width: 560px) {
+  .top .wide { display: block; }
+  .steps .cmd { margin-left: 0; }
+  .fig li { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); column-gap: 3ch; align-items: baseline; }
+  .fig.cols li { grid-template-columns: 24ch minmax(0, 1fr); }
+  .wires li { display: block; }
+}
 @media (min-width: 700px) {
-  :root { --lh: 26px; }
-  body { font-size: 16px; }
-  .reply { padding: 32px 4ch 36px; max-width: 84ch; }
-  .opened { padding: 0 4ch 24px; max-width: 92ch; }
-  .bar { padding: 0 2ch; border: 1px solid var(--rule); }
-  .ls { padding: 6px 2ch 0; }
-  .ls li { grid-template-columns: 14ch 10ch minmax(0, 1fr); }
-  .ls .cnt { display: block; padding: 10px 0; color: var(--dim); }
-  .lines > li { padding: 0 2ch 0 6ch; }
-  .lines > li::before { width: 4ch; }
-  .lines .i, .lines .p1 { max-width: 74ch; }
-  .kv { display: grid; grid-template-columns: 16ch minmax(0, 1fr); column-gap: 2ch; }
-  .kv span { padding-left: 0; }
-  .kv.wide { grid-template-columns: 34ch minmax(0, 1fr); }
-  footer { padding: 16px 4ch 36px; }
-  .status p { padding: 12px 4ch; }
-  .said body { padding-bottom: 60px; }
+  body { font-size: 17px; }
+  .wrap { padding: 0 32px; }
+  .hero .wrap { padding-top: 48px; padding-bottom: 80px; }
+  .hero h1 { font-size: 40px; }
+  .lead { font-size: 20px; }
+  .term { padding: 26px 28px 14px; font-size: 17px; }
+  .slot { font-size: 15.5px; }
+  .feat { padding: 72px 0; }
+  .feat h2, .sec h2 { font-size: 28px; }
+  .fig { padding: 24px; font-size: 16px; }
+  .sec { padding: 76px 0; }
 }
-
-/* Wide screens: the reply stays on the left, and what it opens is beside it. */
-@media (min-width: 1100px) {
-  .screen { display: grid; grid-template-columns: minmax(0, 60ch) minmax(0, 1fr); align-items: start; }
-  .reply { padding: 24px 4ch 24px 5ch; }
-  .reply > * + * { margin-top: 18px; }
-  .opened { padding: 36px 4ch 40px 4ch; border-left: 1px solid var(--rule); min-height: 100vh; max-width: 96ch; }
-  .lines > li { scroll-margin-top: 150px; }
-  footer { padding-left: 5ch; }
-}
-@media (min-width: 1100px) and (min-height: 900px) {
-  .reply { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  html { scroll-behavior: smooth; }
+@media (min-width: 960px) {
+  .hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; padding-top: 64px; padding-bottom: 96px; }
+  .demo { margin-top: 0; }
+  .feat { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+  .feat .fig { margin-top: 0; }
+  .feat:nth-child(even) .txt { order: 2; }
 }
 </style>
 <script>document.documentElement.className = "js";</script>
 </head>
 <body>
 
-<div class="screen">
-
-<!-- The reply. Its paths are real links to parts of this page. -->
-<header class="reply">
-  <div class="name">
-    <img src="assets/icon.png" alt="" width="256" height="256">
-    <div>
-      <h1>clickable-paths</h1>
-      <p>version <span data-version>0.2.0</span> <a href="https://github.com/dev-elph/clickable-paths/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/dev-elph/clickable-paths">GitHub</a></p>
-    </div>
-  </div>
-
-  <p>A Claude Code mod. File paths in Claude's replies become links: one to the folder, one to the file, one to the line in your editor.</p>
-
-  <div>
-    <p class="cmdlabel">Install it in Claude Code 2.1.287 or later:</p>
-    <div class="cmd"><code><span>/plugin install</span> <span>clickable-paths</span> <span>--marketplace</span> <span>dev-elph/clickable-paths</span></code><button class="copy" type="button" hidden>Copy</button></div>
-  </div>
-
-  <p>This page is written like a reply, and its paths work the way the mod makes them work. Click a part. It opens:</p>
-
-  <div class="parts">
-    <p><a class="p d" data-k="d" href="#docs/">docs/</a><a class="p f" data-k="f" href="#docs/safety.md">safety.md</a><a class="p n end" data-k="n" href="#docs/safety.md:5">:5</a></p>
-    <ul>
-      <li class="n">editor at line 5</li>
-      <li class="f">the file</li>
-      <li class="d">the folder</li>
-    </ul>
-  </div>
-
-  <div>
-    <p>A path can stand anywhere, also inside a command:</p>
-    <ul class="paths">
-      <li>cat <a class="p d" data-k="d" href="#docs/">./docs/</a><a class="p f end" data-k="f" href="#docs/limits.md">limits.md</a></li>
-    </ul>
-  </div>
-
-  <p>Not links: <span class="no" data-no="word">and/or</span>, because nothing on disk has that name, and <a class="d" data-k="d" href="#docs/">docs/</a><span class="no" data-no="exe">setup.exe</span>, because a click must never run anything. There only the folder part is a link.</p>
-
-  <div>
-    <p class="honest">The colors and underlines only show the links here. In your terminal the text looks the same as before.</p>
-    <button class="toggle" id="bare" type="button" aria-pressed="false">Show it as your terminal does</button>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/icon.png" alt="" width="256" height="256">clickable-paths</a>
+    <nav aria-label="Sections">
+      <ul>
+        <li class="wide"><a href="#features">Features</a></li>
+        <li><a href="#install">Install</a></li>
+        <li class="wide"><a href="https://github.com/dev-elph/clickable-paths/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/dev-elph/clickable-paths">GitHub</a></li>
+      </ul>
+    </nav>
   </div>
 </header>
 
-<main class="opened">
+<main>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>Click the file paths in Claude's replies</h1>
+      <p class="lead">clickable-paths is a mod for Claude Code. It turns each file path in a reply into links to the folder, the file and the line in your editor.</p>
+      <div class="cmd"><code><span>/plugin install</span> <span>clickable-paths</span> <span>--marketplace</span> <span>dev-elph/clickable-paths</span></code><button class="copy" type="button" hidden>Copy</button></div>
+      <p class="meta">Version <span data-version>0.2.0</span> <a href="https://github.com/dev-elph/clickable-paths/blob/main/CHANGELOG.md">Changelog</a><br>For Claude Code 2.1.287 or later.</p>
+    </div>
 
-<section class="pane folder" id="docs/">
-  <div class="bar"><h2 class="d">docs/</h2><small>folder</small></div>
-  <ul class="ls">
-    <li><a class="p f" data-k="f" href="#docs/why.md">why.md</a><span class="cnt">8 lines</span><span>Why paths were plain text</span></li>
-    <li><a class="p f" data-k="f" href="#docs/install.md">install.md</a><span class="cnt">13 lines</span><span>Two ways to install</span></li>
-    <li><a class="p f" data-k="f" href="#docs/links.md">links.md</a><span class="cnt">12 lines</span><span>What becomes a link</span></li>
-    <li><a class="p f" data-k="f" href="#docs/click.md">click.md</a><span class="cnt">17 lines</span><span>What a click does</span></li>
-    <li><a class="p f" data-k="f" href="#docs/safety.md">safety.md</a><span class="cnt">15 lines</span><span>A click never runs anything</span></li>
-    <li><a class="p f" data-k="f" href="#docs/settings.md">settings.md</a><span class="cnt">5 lines</span><span>Two settings</span></li>
-    <li><a class="p f" data-k="f" href="#docs/limits.md">limits.md</a><span class="cnt">10 lines</span><span>Limits, and what was tested</span></li>
-    <li><span class="p no" data-no="exe">setup.exe</span><span class="cnt"></span><span>A program, so its name is not a link</span></li>
-  </ul>
+    <!-- The demo. Written with one part already chosen, so it reads the same with scripts off. -->
+    <figure class="demo" id="demo">
+      <div class="term">
+        <div class="ln">
+          <p class="say">The test is fixed. Read <span class="pt t" data-kind="t" data-tip="Not a link: nothing on disk has this name."><i>and/or</i></span> commit:</p>
+          <p class="slot"></p>
+        </div>
+        <div class="ln">
+          <p class="row"><span class="pt d" data-kind="d" data-tip="Opens the folder."><i>~/work/reports/</i></span><span class="pt f last" data-kind="f" data-tip="Opens the file."><i>q3.md</i></span></p>
+          <p class="slot"></p>
+        </div>
+        <div class="ln">
+          <p class="row"><span class="pt d" data-kind="d" data-tip="Opens the folder."><i>src/parser/</i></span><span class="pt f" data-kind="f" data-tip="Opens the file."><i>tokens.ts</i></span><span class="pt n last on" data-kind="n" data-tip="Opens your editor at line 42."><i>:42</i></span></p>
+          <p class="slot n">Opens your editor at line 42.</p>
+        </div>
+        <div class="ln">
+          <p class="row"><span class="pt d" data-kind="d" data-tip="Opens the folder. Nothing in it runs."><i>tools/</i></span><span class="pt t last" data-kind="t" data-tip="Not a link: a click must never run a program."><i>setup.exe</i></span></p>
+          <p class="slot"></p>
+        </div>
+      </div>
+      <figcaption>Point at a part of a path, or tap it. The colors are only here: your terminal shows the same text as before.</figcaption>
+    </figure>
+  </div>
 </section>
 
-<article class="pane file" id="docs/why.md">
-  <div class="bar"><span><a class="p d" data-k="d" href="#docs/">docs/</a><span class="f">why.md</span></span><small>file</small></div>
-  <ol class="lines">
-    <li><h2><span class="dim"># </span>Why</h2></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">Claude Code can show a file beside the chat when you click its path, but only in fullscreen, in a window at least 110 columns wide, inside a git repository, for files of that project. On Windows it finds relative paths such as <code>src/main.ts</code>, but not full ones such as <code>C:\src\main.ts</code>.</p></li>
-    <li><p class="p1">The main screen, folders and files of other projects are plain text.</p></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">Some terminals, such as iTerm2 and Ghostty, find paths in that text by themselves. Windows Terminal only finds web addresses, so there you end up copying paths by hand (<a href="https://github.com/anthropics/claude-code/issues/79839">anthropics/claude-code#79839</a>).</p></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">This mod makes the links itself, so they work in any terminal that supports hyperlinks. No character of the reply changes.</p></li>
-  </ol>
-</article>
+<section class="feats" id="features">
+  <div class="wrap">
+    <h2 class="vh">Features</h2>
 
-<article class="pane file" id="docs/install.md">
-  <div class="bar"><span><a class="p d" data-k="d" href="#docs/">docs/</a><span class="f">install.md</span></span><small>file</small></div>
-  <ol class="lines">
-    <li><h2><span class="dim"># </span>Install</h2></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">You need Claude Code 2.1.287 or later. In Claude Code:</p></li>
-    <li><div class="cmd"><code><span>/plugin install</span> <span>clickable-paths</span> <span>--marketplace</span> <span>dev-elph/clickable-paths</span></code><button class="copy" type="button" hidden>Copy</button></div></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">Or from your shell:</p></li>
-    <li><div class="cmd"><code><span>claude plugin</span> <span>marketplace add</span> <span>dev-elph/clickable-paths</span></code><button class="copy" type="button" hidden>Copy</button></div></li>
-    <li><div class="cmd"><code><span>claude plugin install</span> <span>clickable-paths@dev-elph</span></code><button class="copy" type="button" hidden>Copy</button></div></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">Start a new session, or run <code>/reload-plugins</code> in an open one.</p></li>
-    <li><p class="p1">To turn the mod off: <code>claude plugin disable clickable-paths@dev-elph</code></p></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">While installing, Claude Code may warn that a hook may approve or rewrite every tool call. This mod hooks only <code>ui.render</code>, the drawing of replies, and no tool calls. The README says <a href="https://github.com/dev-elph/clickable-paths#install">how to check that</a>.</p></li>
-  </ol>
-</article>
+    <div class="feat">
+      <div class="txt">
+        <h2>One path, three links</h2>
+        <p>The folder part opens the folder. The name opens the file. The line number opens your editor at that line.</p>
+      </div>
+      <div class="fig wires" role="img" aria-label="The path src/parser/tokens.ts:42. A wire runs from each part to what it opens: the folder, the file, and the editor at line 42.">
+        <p><span class="d">src/parser/</span><span class="f">tokens.ts</span><span class="n">:42</span></p>
+        <ul>
+          <li class="n"><b>editor, line 42</b></li>
+          <li class="f"><b>the file</b></li>
+          <li class="d"><b>the folder</b></li>
+        </ul>
+      </div>
+    </div>
 
-<article class="pane file" id="docs/links.md">
-  <div class="bar"><span><a class="p d" data-k="d" href="#docs/">docs/</a><span class="f">links.md</span></span><small>file</small></div>
-  <ol class="lines">
-    <li><h2><span class="dim"># </span>What becomes a link</h2></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1"><strong>Only paths that exist.</strong> Each one is checked on disk first, so <code>and/or</code> stays text and there are no dead links.</p></li>
-    <li aria-hidden="true"></li>
-    <li class="kv"><b>Windows</b><span><code>C:/x</code>&nbsp; <code>C:\x</code>&nbsp; <code>/c/x</code> (Git Bash)</span></li>
-    <li class="kv"><b>macOS, Linux</b><span><code>/Users/x</code>&nbsp; <code>/home/x</code></span></li>
-    <li class="kv"><b>Everywhere</b><span><code>~/x</code>&nbsp; <code>./x</code>&nbsp; <code>../x</code>&nbsp; <code>src/x.ts</code></span></li>
-    <li aria-hidden="true"></li>
-    <li><p class="i">In prose, tables, inline code and code blocks, including a path inside a command such as <code>git add src/main.ts</code>.</p></li>
-    <li><p class="i">With spaces and accents in the names.</p></li>
-    <li><p class="i">With a line number. In <code>main.ts:42</code> the number is a link of its own, if your editor is installed. That is VS Code unless you choose another in <a class="d" data-k="d" href="#docs/">docs/</a><a class="f" data-k="f" href="#docs/settings.md">settings.md</a><a class="n" data-k="n" href="#docs/settings.md:5">:5</a>.</p></li>
-    <li><p class="i">Existing markdown links to files get a full address, because a terminal cannot resolve a relative one.</p></li>
-  </ol>
-</article>
+    <div class="feat">
+      <div class="txt">
+        <h2>Only paths that exist</h2>
+        <p>Each path is checked on disk first, so there are no dead links and <code>and/or</code> stays text. Paths in tables, code blocks and commands count too.</p>
+      </div>
+      <ul class="fig cols">
+        <li><span><span class="d">src/</span><span class="f">main.ts</span></span><small>on disk: a link</small></li>
+        <li><span>and/or</span><small>not on disk: plain text</small></li>
+      </ul>
+    </div>
 
-<article class="pane file" id="docs/click.md">
-  <div class="bar"><span><a class="p d" data-k="d" href="#docs/">docs/</a><span class="f">click.md</span></span><small>file</small></div>
-  <ol class="lines">
-    <li><h2><span class="dim"># </span>What a click does</h2></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1"><strong>On the main screen:</strong> Ctrl+click, or Cmd+click on macOS.</p></li>
-    <li class="kv"><b>File name</b><span>Opens the file.</span></li>
-    <li class="kv"><b>Line number</b><span>Opens your editor at the line.</span></li>
-    <li class="kv"><b>Folder part</b><span>Opens the folder.</span></li>
-    <li class="kv"><b>In a code block</b><span>The same.</span></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1"><strong>In fullscreen</strong> (<code>/tui fullscreen</code>): a click. Click once: a double click selects the text.</p></li>
-    <li class="kv"><b>File name</b><span>Shows a file of your project in Claude Code's own panel, if the window is wide enough for it. Otherwise opens the file.</span></li>
-    <li class="kv"><b>Line number</b><span>Opens your editor at the line.</span></li>
-    <li class="kv"><b>Folder part</b><span>Opens the folder, with the file selected if it is the only one the reply names there.</span></li>
-    <li class="kv"><b>In a code block</b><span>Ctrl+click. A plain click on a file of your project shows the panel.</span></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">Where the panel opens, Ctrl+click still opens the file itself in Windows Terminal.</p></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">Apple Terminal needs <a href="https://github.com/dev-elph/clickable-paths#apple-terminal">one more step</a>, and there the links work in fullscreen only.</p></li>
-  </ol>
-</article>
+    <div class="feat">
+      <div class="txt">
+        <h2>A click never runs anything</h2>
+        <p>A reply can name any file, even one planted in a repository you just cloned. So only known file types open. For a program, a script your system would run or a file without an extension, only the folder is a link. Read the <a href="https://github.com/dev-elph/clickable-paths#safety">safety rules</a>.</p>
+      </div>
+      <ul class="fig cols">
+        <li><span><span class="d">tools/</span>setup.exe</span><small>a program: only the folder</small></li>
+        <li><span><span class="d">repo/</span>LICENSE</span><small>no extension: only the folder</small></li>
+      </ul>
+    </div>
 
-<article class="pane file" id="docs/safety.md">
-  <div class="bar"><span><a class="p d" data-k="d" href="#docs/">docs/</a><span class="f">safety.md</span></span><small>file</small></div>
-  <ol class="lines">
-    <li><h2><span class="dim"># </span>A click never runs anything</h2></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">A reply can name any file, including one planted in a repository you just cloned.</p></li>
-    <li aria-hidden="true"></li>
-    <li id="docs/safety.md:5"><p class="i"><strong>Only known file types open:</strong> documents, data, source code, images, audio and video. For everything else, such as <code>.exe</code>, <code>.bat</code>, <code>.msi</code>, <code>.app</code>, <code>.csproj</code>, archives or an unknown type, only the folder is a link.</p></li>
-    <li><p class="i"><strong>The name of a file without an extension is never a link.</strong> Asked to open <code>LICENSE</code>, Windows runs a <code>LICENSE.exe</code> lying beside it.</p></li>
-    <li><p class="i"><strong>A line number goes to your editor,</strong> which shows a file and never runs it. So <code>build.sh:12</code> has a link even where <code>build.sh</code> has none.</p></li>
-    <li><p class="i"><strong>Scripts are linked only when that is safe.</strong> On Windows the mod asks the system what opens <code>.js</code>, <code>.py</code>, <code>.sh</code> and other script types. If it is an interpreter, only the folder is a link.</p></li>
-    <li><p class="i"><strong>Links on disk are followed first.</strong> A <code>notes.md</code> that leads to a program or to a server is not linked.</p></li>
-    <li><p class="i"><strong>Network paths are skipped.</strong> Checking <code>\\server\share</code> would contact another computer.</p></li>
-    <li><p class="i"><strong>Nothing leaves your machine.</strong> No network calls and no telemetry. The stored conversation, <code>/copy</code> and what Claude sees stay as they were.</p></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">What opens is as safe as opening it by hand, no safer: an HTML file runs in your browser, and a Word or Excel file from a stranger is still a stranger's.</p></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">Found a way around this? Please <a href="https://github.com/dev-elph/clickable-paths/security/advisories/new">report it privately</a>.</p></li>
-  </ol>
-</article>
+    <div class="feat">
+      <div class="txt">
+        <h2>Works where your terminal finds no paths</h2>
+        <p>Windows Terminal only finds web addresses, so you end up copying paths by hand. The mod makes the links itself, in any terminal that supports hyperlinks, on the main screen and in fullscreen.</p>
+      </div>
+      <ul class="fig cols">
+        <li><span><span class="d">C:\work\reports\</span><span class="f">q3.md</span></span><small>Windows</small></li>
+        <li><span><span class="d">/home/x/</span><span class="f">notes.md</span></span><small>macOS, Linux</small></li>
+        <li><span><span class="d">~/notes/</span><span class="f">todo.md</span></span><small>everywhere</small></li>
+      </ul>
+    </div>
+  </div>
+</section>
 
-<article class="pane file" id="docs/settings.md">
-  <div class="bar"><span><a class="p d" data-k="d" href="#docs/">docs/</a><span class="f">settings.md</span></span><small>file</small></div>
-  <ol class="lines">
-    <li><h2><span class="dim"># </span>Settings</h2></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">In Claude Code, run <code>/config</code>.</p></li>
-    <li class="kv wide"><b>Show project files in the panel</b><span><code>true</code> (default), or <code>false</code> to always open the file itself</span></li>
-    <li class="kv wide" id="docs/settings.md:5"><b>Editor for line numbers</b><span><code>vscode</code> (default), <code>cursor</code>, or <code>none</code></span></li>
-  </ol>
-</article>
+<section class="sec" id="install">
+  <div class="wrap">
+    <h2>Install</h2>
+    <ol class="steps">
+      <li>In Claude Code, run:
+        <div class="cmd"><code><span>/plugin install</span> <span>clickable-paths</span> <span>--marketplace</span> <span>dev-elph/clickable-paths</span></code><button class="copy" type="button" hidden>Copy</button></div>
+      </li>
+      <li>Start a new session, or run <code>/reload-plugins</code> in an open one.</li>
+      <li><kbd>Ctrl</kbd>+click a path, or <kbd>Cmd</kbd>+click on macOS. In fullscreen, a plain click is enough.</li>
+    </ol>
 
-<article class="pane file" id="docs/limits.md">
-  <div class="bar"><span><a class="p d" data-k="d" href="#docs/">docs/</a><span class="f">limits.md</span></span><small>file</small></div>
-  <ol class="lines">
-    <li><h2><span class="dim"># </span>Limits</h2></li>
-    <li aria-hidden="true"></li>
-    <li><p class="i">Only Claude's replies are covered, not the output of tools.</p></li>
-    <li><p class="i">In the terminal of VS Code on macOS, files and folders open in VS Code itself.</p></li>
-    <li><p class="i">Your terminal may ask before it opens the editor for a line number.</p></li>
-    <li><p class="i">The Cursor setting has not been tried with Cursor itself.</p></li>
-    <li><p class="i">In a code block, lines with a path lose their syntax colors. A code block inside a list gets no links.</p></li>
-    <li><p class="i">Clicking has been tested with Claude Code 2.1.351 on Windows 11 and on macOS 26.2, in iTerm2 3.7.10, Apple Terminal (fullscreen only) and the terminal of VS Code. On Linux only the automated tests have been run. <a href="https://github.com/dev-elph/clickable-paths/issues">Reports are welcome</a>.</p></li>
-    <li aria-hidden="true"></li>
-    <li><p class="p1">The <a href="https://github.com/dev-elph/clickable-paths#readme">README</a> has the full tables and explains how the mod works.</p></li>
-  </ol>
-</article>
+    <h3>Or from your shell</h3>
+    <div class="cmd"><code><span class="l">claude plugin marketplace add dev-elph/clickable-paths</span><span class="l">claude plugin install clickable-paths@dev-elph</span></code><button class="copy" type="button" hidden>Copy</button></div>
 
+    <p>To turn it off, run <code>claude plugin disable clickable-paths@dev-elph</code>.</p>
+    <p>Claude Code may warn that a hook may approve or rewrite every tool call. This mod hooks only the drawing of replies. The README says <a href="https://github.com/dev-elph/clickable-paths#install">how to check that</a>.</p>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="wrap">
+    <h2>Good to know</h2>
+    <ul class="know">
+      <li>Only Claude's replies are covered, not the output of tools.</li>
+      <li>Nothing leaves your machine: no network calls and no telemetry.</li>
+      <li>Apple Terminal needs <a href="https://github.com/dev-elph/clickable-paths#apple-terminal">one more step</a>, and the links work there in fullscreen only.</li>
+      <li>Tested on Windows 11 and macOS. On Linux, only by automated tests.</li>
+      <li>Two settings in <code>/config</code>: the editor for line numbers, and whether project files open in Claude Code's own panel.</li>
+    </ul>
+    <p>The <a href="https://github.com/dev-elph/clickable-paths#readme">README</a> has the rest.</p>
+  </div>
+</section>
 </main>
-</div>
 
 <footer>
-  <ul>
-    <li><a href="https://github.com/dev-elph/clickable-paths">GitHub</a></li>
-    <li><a href="https://github.com/dev-elph/clickable-paths/blob/main/CHANGELOG.md">Changelog</a></li>
-    <li><a href="https://github.com/dev-elph/clickable-paths/blob/main/LICENSE">MIT license</a></li>
-    <li><a href="https://github.com/dawidope">Made by Dawid</a></li>
-    <li><a href="https://elph.dev">elph.dev</a></li>
-    <li><a href="privacy/">Privacy</a></li>
-  </ul>
-  <p>clickable-paths is a community mod, not affiliated with Anthropic.</p>
+  <div class="wrap">
+    <ul>
+      <li><a href="https://github.com/dev-elph/clickable-paths">GitHub</a></li>
+      <li><a href="https://github.com/dev-elph/clickable-paths/blob/main/CHANGELOG.md">Changelog</a></li>
+      <li><a href="https://github.com/dev-elph/clickable-paths/blob/main/LICENSE">MIT license</a></li>
+      <li><a href="https://github.com/dawidope">Made by Dawid</a></li>
+      <li><a href="https://elph.dev">elph.dev</a></li>
+      <li><a href="privacy/">Privacy</a></li>
+    </ul>
+    <p>clickable-paths is a community mod, not affiliated with Anthropic.</p>
+  </div>
 </footer>
-
-<div class="status" id="status" hidden>
-  <p role="status" id="said"></p>
-  <button type="button" id="hush" >Close</button>
-</div>
 <span class="vh" id="copied" role="status"></span>
+<span class="vh" id="told" role="status"></span>
 
 <script>
 (function () {
   "use strict";
-  var root = document.documentElement;
 
   /* ---- copy buttons ---- */
   var copied = document.getElementById("copied");
   [].forEach.call(document.querySelectorAll(".cmd"), function (box) {
-    var btn = box.querySelector(".copy"), text = box.querySelector("code").textContent, timer = 0;
+    var btn = box.querySelector(".copy"), timer = 0;
+    var lines = box.querySelectorAll("code .l");
+    var text = lines.length
+      ? [].map.call(lines, function (l) { return l.textContent; }).join("\n")
+      : box.querySelector("code").textContent;
     function done() {
       btn.textContent = "Copied";
       copied.textContent = "Copied";
@@ -432,55 +376,33 @@ footer p { margin-top: 10px; color: var(--dim); }
     });
   });
 
-  /* ---- the line at the bottom ----
-     The links are plain anchors and work without this. The script only says
-     what the same click does in a terminal, and why some text is not a link. */
-  var bar = document.getElementById("status"), said = document.getElementById("said");
-  var WHY = {
-    word: "Nothing on disk is called and/or, so it stays plain text.",
-    exe: "setup.exe is a program, and a click must never run anything. Only its folder is a link."
-  };
-  function say(kind, lead, rest) {
-    bar.className = "status" + (kind ? " k-" + kind : "");
-    said.textContent = "";
-    said.appendChild(document.createElement("b")).textContent = lead;
-    said.appendChild(document.createTextNode(" " + rest));
-    bar.hidden = false;
-    root.classList.add("said");
+  /* ---- the demo ----
+     Each marked piece of the reply becomes a button. Pointing at it, tapping it
+     or focusing it writes, on the line under it, what the real click opens. */
+  var demo = document.getElementById("demo"), told = document.getElementById("told");
+  var parts = [].map.call(demo.querySelectorAll(".pt"), function (span) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = span.className;
+    b.setAttribute("data-kind", span.getAttribute("data-kind"));
+    b.setAttribute("data-tip", span.getAttribute("data-tip"));
+    b.innerHTML = span.innerHTML;
+    span.parentNode.replaceChild(b, span);
+    function pick() { choose(b); }
+    b.addEventListener("click", pick);
+    b.addEventListener("mouseenter", pick);
+    b.addEventListener("focus", pick);
+    return b;
+  });
+  function choose(b) {
+    if (b.classList.contains("on")) return;
+    parts.forEach(function (p) { p.classList.toggle("on", p === b); });
+    [].forEach.call(demo.querySelectorAll(".slot"), function (s) { s.textContent = ""; s.className = "slot"; });
+    var slot = b.closest(".ln").querySelector(".slot"), kind = b.getAttribute("data-kind");
+    slot.textContent = b.getAttribute("data-tip");
+    if (kind !== "t") slot.classList.add(kind);
+    told.textContent = b.textContent + ": " + b.getAttribute("data-tip");
   }
-  function describe(a) {
-    var kind = a.getAttribute("data-k"), to = decodeURIComponent(a.getAttribute("href").slice(1));
-    if (kind === "d") say("d", "The folder part opens the folder.", "Here: the list of " + to);
-    else if (kind === "f") say("f", "The name opens the file.", "Here: " + to);
-    else say("n", "The line number opens your editor at that line.", "Here: line " + to.split(":")[1] + " of " + to.split(":")[0]);
-  }
-  document.addEventListener("click", function (e) {
-    var a = e.target.closest && e.target.closest("a[data-k]");
-    if (a) describe(a);
-  });
-  [].forEach.call(document.querySelectorAll("[data-no]"), function (span) {
-    var key = span.getAttribute("data-no");
-    function why() { say("", "Nothing opens.", WHY[key]); }
-    span.setAttribute("role", "button");
-    span.tabIndex = 0;
-    span.setAttribute("aria-label", span.textContent + ", not a link. Why?");
-    span.addEventListener("click", why);
-    span.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); why(); }
-    });
-  });
-  document.getElementById("hush").addEventListener("click", function () {
-    bar.hidden = true;
-    root.classList.remove("said");
-  });
-
-  /* ---- the honest view: the same page as a terminal draws it ---- */
-  var bare = document.getElementById("bare");
-  bare.addEventListener("click", function () {
-    var off = root.classList.toggle("bare");
-    bare.setAttribute("aria-pressed", off ? "true" : "false");
-    bare.textContent = off ? "Show the colors again" : "Show it as your terminal does";
-  });
 })();
 </script>
 </body>

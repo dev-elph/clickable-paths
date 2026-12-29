@@ -10,69 +10,70 @@
 <link rel="icon" type="image/png" href="../assets/icon.png">
 <link rel="apple-touch-icon" href="../assets/icon.png">
 <style>
-/* Set like the home page: the visitor's own monospace face, one size,
-   and the policy shown as an open file with numbered lines. */
-:root { --bg: #16181D; --raised: #22252E; --rule: #343844; --text: #D6D9E0; --bright: #FFFFFF; --dim: #9BA1B0; --dir: #7AA2F7; --file: #E0AF68; --lh: 24px; }
+/* The same colors, top bar and footer as the home page; one plain column of text. */
+:root { --bg: #16181D; --rule: #343844; --text: #D0D4DC; --bright: #FFFFFF; --dim: #A3A9B7; --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--bg); }
-body {
-  margin: 0;
-  font: 400 15px/var(--lh) ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
-  color: var(--text);
-  background: var(--bg);
-  font-variant-ligatures: none;
-}
-h1, h2, p, ul { margin: 0; padding: 0; font: inherit; }
+body { margin: 0; font: 400 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--text); background: var(--bg); }
+h1, h2, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
-h1, h2, strong { font-weight: 700; color: var(--bright); }
-a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-a:hover { color: var(--bright); }
-:focus-visible { outline: 2px solid var(--bright); outline-offset: 2px; }
+h1, h2 { font-family: var(--mono); font-weight: 700; color: var(--bright); letter-spacing: -.02em; }
+strong { font-weight: 650; color: var(--bright); }
+a { color: var(--bright); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--bright); outline-offset: 3px; border-radius: 3px; }
 .nb { white-space: nowrap; }
-.in { max-width: 88ch; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 18px; }
 
-header .in { padding: 16px 12px; }
-.home { display: inline-flex; align-items: center; gap: 12px; min-height: 48px; font-weight: 700; color: var(--bright); }
-.home img { display: block; width: 44px; height: 44px; }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; padding-bottom: 10px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font: 700 16px var(--mono); text-decoration: none; }
+.brand img { display: block; width: 32px; height: 32px; }
+.top ul { display: flex; gap: 4px 22px; }
+.top li a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; color: var(--text); text-decoration: none; }
+.top li a:hover { color: var(--bright); text-decoration: underline; }
+.top .wide { display: none; }
 
-.bar { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 2ch; min-height: 44px; padding: 0 12px; background: var(--raised); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); max-width: 88ch; }
-.bar .d { color: var(--dir); }
-.bar .f { color: var(--file); }
-.bar .dim { color: var(--dim); }
+main.wrap { padding-top: 22px; padding-bottom: 56px; }
+main > * { max-width: 40rem; }
+main h1 { font-size: 29px; line-height: 1.15; }
+main .lede { margin-top: 14px; font-size: 18px; }
+main h2 { margin-top: 40px; font-size: 20px; line-height: 1.25; }
+main p { margin-top: 12px; }
+main .updated { margin-top: 36px; font-size: 15px; color: var(--dim); }
 
-/* Every heading and paragraph is one numbered line. */
-main { counter-reset: l; padding: 10px 0 24px; }
-main > * { counter-increment: l; position: relative; padding: 0 12px 0 4ch; }
-main > *::before { content: counter(l); position: absolute; left: 0; top: 0; width: 3ch; text-align: right; font-weight: 400; color: var(--dim); }
-main h1, main h2 { margin-bottom: var(--lh); }
-main h1::after, main h2::after { content: none; }
-main h2 { margin-top: var(--lh); }
-main p + p { margin-top: var(--lh); }
-main .updated { margin-top: calc(var(--lh) * 2); color: var(--dim); }
+footer { border-top: 1px solid var(--rule); font-size: 15px; }
+footer .wrap { padding-top: 20px; padding-bottom: 36px; }
+footer ul { display: flex; flex-wrap: wrap; gap: 0 24px; }
+footer li a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text); }
+footer p { margin-top: 8px; color: var(--dim); }
 
-footer { border-top: 1px solid var(--rule); }
-footer ul { display: flex; flex-wrap: wrap; gap: 0 3ch; padding: 14px 12px 28px; }
-footer a { display: inline-block; padding: 10px 0; }
-
+@media (min-width: 560px) { .top .wide { display: block; } }
 @media (min-width: 700px) {
-  :root { --lh: 26px; }
-  body { font-size: 16px; }
-  header .in { padding: 28px 4ch 20px; }
-  .bar { margin: 0 4ch; padding: 0 2ch; border: 1px solid var(--rule); max-width: 84ch; }
-  main { padding: 10px 4ch 32px; }
-  main > * { padding: 0 2ch 0 6ch; max-width: 80ch; }
-  main > *::before { width: 4ch; }
-  footer ul { padding: 16px 4ch 36px; }
+  body { font-size: 17px; }
+  .wrap { padding: 0 32px; }
+  main.wrap { padding-top: 48px; padding-bottom: 80px; }
+  main h1 { font-size: 40px; }
+  main .lede { font-size: 20px; }
+  main h2 { font-size: 22px; }
 }
 </style>
 </head>
 <body>
-  <header>
-    <div class="in"><a class="home" href="../"><img src="../assets/icon.png" alt="" width="44" height="44">clickable-paths</a></div>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="../"><img src="../assets/icon.png" alt="" width="256" height="256">clickable-paths</a>
+      <nav aria-label="Sections">
+        <ul>
+          <li class="wide"><a href="../#features">Features</a></li>
+          <li><a href="../#install">Install</a></li>
+          <li class="wide"><a href="https://github.com/dev-elph/clickable-paths/blob/main/CHANGELOG.md">Changelog</a></li>
+          <li><a href="https://github.com/dev-elph/clickable-paths">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
   </header>
 
-  <div class="bar" aria-hidden="true"><span><span class="d">clickable-paths/</span><span class="f">privacy</span></span><span class="dim">file</span></div>
-  <main class="in">
+  <main class="wrap">
       <h1>Privacy</h1>
       <p class="lede">This policy covers the clickable-paths mod for Claude Code and its website, <span class="nb">clickable-paths.elph.dev</span>.</p>
 
@@ -100,11 +101,17 @@ footer a { display: inline-block; padding: 10px 0; }
   </main>
 
   <footer>
-    <ul class="in">
-      <li><a href="../">clickable-paths</a></li>
-      <li><a href="https://github.com/dev-elph/clickable-paths">GitHub</a></li>
-      <li><a href="https://elph.dev">elph.dev</a></li>
-    </ul>
+    <div class="wrap">
+      <ul>
+        <li><a href="https://github.com/dev-elph/clickable-paths">GitHub</a></li>
+        <li><a href="https://github.com/dev-elph/clickable-paths/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/dev-elph/clickable-paths/blob/main/LICENSE">MIT license</a></li>
+        <li><a href="https://github.com/dawidope">Made by Dawid</a></li>
+        <li><a href="https://elph.dev">elph.dev</a></li>
+        <li><a href="../">clickable-paths</a></li>
+      </ul>
+      <p>clickable-paths is a community mod, not affiliated with Anthropic.</p>
+    </div>
   </footer>
 </body>
 </html>
