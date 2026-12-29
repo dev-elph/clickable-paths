@@ -82,7 +82,7 @@ Under WSL, Claude Code runs in Linux, while your terminal, Explorer and editor r
 | Files on a Windows drive (`/mnt/c/...`) | folder, name and line number | the same |
 | Linux files (`/home/...`) | the line number, and everything in code blocks | folder, name and line number |
 
-- **Use fullscreen for Linux files.** On the main screen Claude Code (2.1.352) turns the address Windows needs, `file://wsl.localhost/...`, into a path that does not exist. So the mod leaves the folder and the name as text there.
+- **Use fullscreen for Linux files, and click without Ctrl.** Claude Code (as of 2.1.358) turns the address Windows needs, `file://wsl.localhost/...`, into a path that does not exist. So on the main screen the mod leaves the folder and the name as text. In fullscreen a plain click reaches the mod and works, while Ctrl+click goes to Windows Terminal, which says that the link type is not supported.
 - **The line number of a Linux file** opens in VS Code through its WSL extension.
 - **VS Code asks once** whether to allow the host `wsl.localhost`, when a Linux file first opens in it by its name.
 - **A click in fullscreen takes a second or two**, because it starts Windows PowerShell.
