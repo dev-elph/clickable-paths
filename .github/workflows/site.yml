@@ -1,0 +1,63 @@
+name: site
+
+# Publishes site/ (plain static files, no build step) to Cloudflare: https://clickable-paths.elph.dev/
+# Runs when the site changes, and when the file with the version does, so the page shows it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'wrangler.jsonc'
+      - '.github/workflows/site.yml'
+      - '.claude-plugin/plugin.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; never cancel one that is already running.
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # The mod is installed from main, so the version on main is the one people get.
+      - name: Put the version on the page
+        run: |
+          version="$(node -p "require('./.claude-plugin/plugin.json').version")"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected version '$version'. Nothing was deployed."
+            exit 1
+          fi
+          if ! grep -qF "## [$version]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no entry for $version. Nothing was deployed."
+            exit 1
+          fi
+          if ! grep -q '<span data-version>' site/index.html; then
+            echo "::error::site/index.html has no <span data-version>. Nothing was deployed."
+            exit 1
+          fi
+          sed -i -E "s|(<span data-version>)[^<]*|\1$version|g" site/index.html
+          echo "Version on the page: $version"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Both values are secrets: this repo is public, and so are its logs.
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in the repo secrets. Nothing was deployed."
+            exit 1
+          fi
+          npx --yes wrangler@4.174.0 deploy
