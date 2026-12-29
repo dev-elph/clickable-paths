@@ -4,7 +4,7 @@ What changed in each version of clickable-paths, newest first. Versions follow
 [semver](https://semver.org): a new minor for new things, a new patch for fixes.
 `claude plugin list` shows the version you have.
 
-## Unreleased
+## [0.3.0] - 2026-12-29
 
 ### New
 
