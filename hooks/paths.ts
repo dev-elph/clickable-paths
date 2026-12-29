@@ -578,6 +578,222 @@ export function sections(text: string): Section[] {
   return out
 }
 
+/** A piece of a line in one style. */
+export type Span = Part & { code?: true; bold?: true; italic?: true }
+/** A line the mod draws itself: a list's marker with its indent, and the text after it. */
+export type Row = { marker: string; spans: Span[] }
+
+/** An address that does not survive Claude Code's markdown: it takes the host for a folder. */
+const hasHost = (url: string | undefined) => url !== undefined && /^file:\/\/[^/]/.test(url)
+/** An address a `Markdown` of the mod's own draws as a link. */
+const isForMarkdown = (url: string | undefined) => url === undefined || /^(?:https?:\/\/|file:\/\/\/)/.test(url)
+
+/** Starts a heading, quote, table, tag, definition, rule, list or code block, not a line of a paragraph. */
+const NOT_PLAIN = /^(?:\s|[#>|<=]|\[[^\]]*\]:|(?:[-*_]\s*){3,}$|-+\s*$|[-*+](?:\s|$)|\d{1,9}[.)](?:\s|$))/
+/** What markdown, or Claude Code, may draw as something other than these characters. */
+const UNSURE = /[`[\]|\t]|\\(?:[^\p{L}\p{N}\s]|$)|<[A-Za-z/!]|&#?\w+;|#\d|:\/\/|www\.|~[^]*~|\S {2,}\S|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/u
+
+/** Claude Code puts a mark before links to its own site. */
+const MARKED = /^https?:\/\/(?:[\w-]+\.)*claude\.(?:ai|com)(?:[/:?#]|$)/i
+
+const last = (s: string | undefined) => s?.at(-1)
+/** Neighbours in one style and without a link become one. */
+function joinSpans(spans: Span[]): Span[] {
+  const out: Span[] = []
+  for (const span of spans) {
+    const before = out.at(-1)
+    if (span.text === '') continue
+    if (before && !before.url && !span.url && before.code === span.code && before.bold === span.bold && before.italic === span.italic) out[out.length - 1] = { ...before, text: before.text + span.text }
+    else out.push(span)
+  }
+  return out
+}
+
+/** A markdown link in pieces, as `rewriteLink` splits it; undefined when its label or target is anything unusual. */
+function linkSpans(label: string, target: string, env: Env): Span[] | undefined {
+  const spans = (text: string, url: string) => text.split(/(`[^`]+`)/).map((piece): Span => (/^`.+`$/.test(piece) ? { text: piece.slice(1, -1), url, code: true } : { text: piece, url }))
+  if (UNSURE.test(label.replace(/`[^`]+`/g, 'x')) || label.includes('*')) return undefined
+  if (/^https?:\/\/[^\s()<>]+$/.test(target)) return MARKED.test(target) ? undefined : spans(label, target)
+  const f = findTarget(target.replace(/^<|>$/g, ''), env)
+  if (!f) return undefined
+  const [, ticks = '', body = ''] = /^(`?)(.*?)\1$/.exec(label) ?? []
+  const own = /[\\/]/.test(body) ? find(body, env) : undefined
+  if (own?.abs === f.abs && own.spelled.length + own.suffix.length === body.length) return partsOf(own, env).map(part => (ticks ? { ...part, code: true } : part))
+  const at = f.kind === 'file' ? placeOf(f.suffix) : undefined
+  const url = env.opens(f.abs, f.kind) ? addressOf(f.abs, f.kind, at, env) : undefined
+  if (url === undefined) return undefined
+  const number = SUFFIX.exec(label)?.[0] ?? ''
+  const lineUrl = at && number.length < label.length && placeOf(number)?.line === at.line ? env.lineHref?.(f.abs, at) : undefined
+  return lineUrl === undefined ? spans(label, url) : [...spans(label.slice(0, -number.length), url), { text: number, url: lineUrl }]
+}
+
+/** A line's text in styled pieces; undefined when it holds anything Claude Code may draw differently. */
+function spansOf(line: string, env: Env): Span[] | undefined {
+  if (line.length > MAX_LINE) return undefined
+  const pieces: (string | Span[])[] = []
+  const addPlain = (s: string) => pieces.push(...scan(s, env).map(piece => (typeof piece === 'string' ? piece : partsOf(piece, env))))
+  let done = 0
+  for (const m of line.matchAll(TOKEN)) {
+    const g = m.groups!
+    addPlain(line.slice(done, m.index))
+    done = m.index + m[0].length
+    if (g.code !== undefined) {
+      const code = /^ .*[^ ].* $/.test(g.code) ? g.code.slice(1, -1) : g.code
+      if (code.length > MAX_PATH) return undefined
+      const whole = find(code, env)
+      const found = whole && whole.spelled.length + whole.suffix.length === code.length ? [whole] : scan(code, env)
+      pieces.push(found.flatMap(piece => (typeof piece === 'string' ? [{ text: piece }] : partsOf(piece, env))).map(part => ({ ...part, code: true })))
+    } else if (g.url !== undefined) {
+      const [, url, after] = /^(https?:\/\/[\w./~%?=&#+:@-]*[\w/=#+%-])([.,;:!?]*)$/.exec(g.url) ?? []
+      if (url === undefined || MARKED.test(url)) return undefined
+      pieces.push([{ text: url, url }], after ?? '')
+    } else {
+      const spans = g.target !== undefined && !g.image && !g.title ? linkSpans(g.label!, g.target, env) : undefined
+      if (!spans) return undefined
+      pieces.push(spans)
+    }
+  }
+  addPlain(line.slice(done))
+
+  const textOf = (piece: string | Span[] | undefined) => (typeof piece === 'string' ? piece : piece?.map(span => span.text).join(''))
+  const filled = pieces.filter(piece => textOf(piece) !== '')
+  if (UNSURE.test(filled.map(piece => (typeof piece === 'string' ? piece : 'x')).join(''))) return undefined
+  const spans: Span[] = []
+  let bold: true | undefined
+  let italic: true | undefined
+  const add = (span: Span) => spans.push({ ...span, ...(bold && { bold }), ...(italic && { italic }) })
+  for (const [i, piece] of filled.entries()) {
+    if (typeof piece !== 'string') {
+      piece.forEach(add)
+      continue
+    }
+    let from = 0
+    for (const m of piece.matchAll(/\*+/g)) {
+      const before = m.index > 0 ? piece[m.index - 1] : last(textOf(filled[i - 1]))
+      const after = piece[m.index + m[0].length] ?? textOf(filled[i + 1])?.[0]
+      const isOpen = m[0] === '**' ? bold : italic
+      if (m[0] === '*' && !isOpen && before === ' ' && after === ' ') continue
+      add({ text: piece.slice(from, m.index) })
+      from = m.index + m[0].length
+      // Only where markdown leaves no doubt: `**` at the edge of a word.
+      const isAtEdge = isOpen
+        ? before !== undefined && !/\s/.test(before) && (after === undefined || /[\s.,;:!?)"'”…–—-]/.test(after))
+        : after !== undefined && !/\s/.test(after) && (before === undefined || /[\s("'„“–—-]/.test(before))
+      if (!isAtEdge || m[0].length > 2) return undefined
+      if (m[0] === '**') bold = isOpen ? undefined : true
+      else italic = isOpen ? undefined : true
+    }
+    add({ text: piece.slice(from) })
+  }
+  return bold || italic ? undefined : joinSpans(spans)
+}
+
+const LIST_LINE = /^( *)(?:([-*+])|(\d{1,9})\.) (?=\S)(.*)$/
+/** The space before `5.` in a list: Claude Code makes it a fixed one, so that no wrapped line starts like an item. */
+const LIKE_MARKER = / (?=\d{1,9}[.)](?![\p{L}\p{N}_]))/gu
+const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x']
+
+/** The markers of a list as Claude Code draws them: counted anew, `a.` on the second level, `i.` on the third. */
+function markersOf(items: RegExpExecArray[]): string[] | undefined {
+  type Level = { indent: number; content: number; bullet: string | undefined; count: number; drawn: string }
+  let levels: Level[] = []
+  const out: string[] = []
+  for (const [, indent = '', bullet, number] of items) {
+    const top = levels.at(-1)
+    const content = indent.length + (bullet ?? `${number}.`).length + 1
+    if (!top || (indent.length >= top.content && indent.length < top.content + 4)) {
+      if (!top && indent !== '') return undefined
+      levels = [...levels, { indent: indent.length, content, bullet, count: Number(number ?? 0), drawn: '' }]
+    } else {
+      levels = levels.slice(0, levels.findLastIndex(level => level.indent === indent.length) + 1)
+      const level = levels.at(-1)
+      if (!level || level.bullet !== bullet) return undefined
+      levels[levels.length - 1] = { ...level, content, count: level.count + 1 }
+    }
+    const level = levels.at(-1)!
+    const name = bullet ? '-' : [String(level.count), String.fromCharCode(96 + level.count), ROMAN[level.count - 1]][levels.length - 1]
+    // Beyond these the drawing was not measured.
+    if (name === undefined || (!bullet && levels.length > 1 && (level.count < 1 || level.count > ROMAN.length))) return undefined
+    if (levels.slice(0, -1).some(outer => outer.drawn.length > 3)) return undefined
+    level.drawn = bullet ? '- ' : `${name}. `
+    out.push(' '.repeat(levels.slice(0, -1).reduce((sum, outer) => sum + outer.drawn.length, 0)) + level.drawn)
+  }
+  return out
+}
+
+/** The rows of lines without a blank one between them: a paragraph, a list or both. */
+function rowsOf(lines: string[], env: Env): Row[] | undefined {
+  const start = lines.findIndex(line => LIST_LINE.test(line))
+  const text = start < 0 ? lines : lines.slice(0, start)
+  const items = start < 0 ? [] : lines.slice(start).map(line => LIST_LINE.exec(line))
+  if (text.some(line => NOT_PLAIN.test(line)) || items.some(item => item === null || NOT_PLAIN.test(item[4]!))) return undefined
+  // Inside a paragraph, only a list from 1 begins.
+  if (text.length > 0 && items[0]?.[3] !== undefined && items[0][3] !== '1') return undefined
+  const markers = markersOf(items as RegExpExecArray[])
+  if (!markers) return undefined
+  const rows: Row[] = []
+  for (const [marker, line] of [...text.map(line => ['', line] as const), ...items.map((item, i) => [markers[i]!, item![4]!] as const)]) {
+    const spans = spansOf(line.trimEnd(), env)
+    if (!spans) return undefined
+    rows.push({ marker, spans: marker === '' ? spans : spans.map(span => (span.code || span.url ? span : { ...span, text: span.text.replace(LIKE_MARKER, '\u00a0') })) })
+  }
+  return rows
+}
+
+/**
+ * Whether a `Markdown` of the mod's own draws the text as Claude Code draws a
+ * reply. It writes out the address of a link that is not to the web or a file,
+ * and a definition (`[1]: ...`) does not reach the other pieces of the reply.
+ */
+export function drawsAlike(markdown: string): boolean {
+  return sections(markdown).every(part => part.code || part.text.split('\n').every(line => {
+    if (/^ {0,3}\[[^\]]+\]:/.test(line)) return false
+    return [...line.matchAll(TOKEN)].every(({ groups: g }) => g!.target === undefined || (!g!.image && /^<?(?:https?|file):/i.test(g!.target)))
+  }))
+}
+
+/**
+ * Splits markdown into what Claude Code draws, as text, and the paragraphs and
+ * lists the mod must draw itself, because Claude Code's markdown breaks an
+ * address in them. A block is taken only when it is sure to look the same.
+ * Joined by `\n` the pieces are the text again.
+ *
+ * @param env gives the addresses as the terminal needs them
+ */
+export function blocks(text: string, env: Env): (string | Row[])[] {
+  const lines = text.split('\n')
+  if (lines.some(line => FENCE.test(line))) return [text]
+  type Run = { from: number; to: number; rows: Row[] | undefined }
+  const runs: Run[] = []
+  for (let from = 0; from < lines.length; from++) {
+    if (lines[from]!.trim() === '') continue
+    let to = from
+    while (to < lines.length && lines[to]!.trim() !== '') to++
+    runs.push({ from, to, rows: undefined })
+    from = to
+  }
+  const isList = (run: Run | undefined) => run !== undefined && lines.slice(run.from, run.to).some(line => LIST_ITEM.test(line))
+  /** Goes on with a list before the blank line. */
+  const goesOn = (run: Run | undefined) => run !== undefined && /^(?:\s|(?:[-*+]|\d+[.)])(?:\s|$))/.test(lines[run.from]!)
+  for (const [i, run] of runs.entries()) {
+    if ((isList(run) && goesOn(runs[i + 1])) || (goesOn(run) && isList(runs[i - 1]))) continue
+    run.rows = rowsOf(lines.slice(run.from, run.to), env)
+  }
+  const has = (run: Run, test: (url: string | undefined) => boolean) => run.rows?.some(row => row.spans.some(span => test(span.url))) === true
+  if (!runs.some(run => has(run, hasHost))) return [text]
+
+  const out: (string | Row[])[] = []
+  let done = 0
+  for (const run of runs) {
+    if (!has(run, url => !isForMarkdown(url))) continue
+    if (run.from > done) out.push(lines.slice(done, run.from).join('\n'))
+    out.push(run.rows!)
+    done = run.to
+  }
+  if (done < lines.length) out.push(lines.slice(done).join('\n'))
+  return out
+}
+
 /** Every path `rewrite` (for code: `codeLine`) will ask about for this text. */
 export function candidates(text: string, ctx: Ctx, isCode = false): string[] {
   const seen = new Set<string>()

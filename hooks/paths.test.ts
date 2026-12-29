@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { candidates, codeLine, editorUrl, fileUrl, isEditable, mountsOf, pathOfUrl, opensSafely, resolvePath, rewrite, sections, windowsPath, wslUrl } from './paths'
+import { blocks, candidates, codeLine, drawsAlike, editorUrl, fileUrl, isEditable, mountsOf, pathOfUrl, opensSafely, resolvePath, rewrite, sections, windowsPath, wslUrl } from './paths'
 import type { Ctx, Kind, Place } from './paths'
 
 const WIN: Ctx = { os: 'windows', cwd: 'C:\\code\\app', home: 'C:\\Users\\me' }
@@ -415,5 +415,87 @@ describe('WSL', () => {
     expect(rewrite('`src/main.ts:42`', none)).toBe(`\`src/main.ts\`[\`:42\`](${line})`)
     expect(rewrite('`cat src/main.ts:42 x`', none)).toBe(`\`cat src/main.ts\`[\`:42\`](${line})\` x\``)
     for (const s of ['`src/main.ts`', '`cat src/main.ts`', '` src/main.ts `']) expect(rewrite(s, none)).toBe(s)
+  })
+})
+
+describe('blocks', () => {
+  const wsl = { distro: 'U', mounts: mountsOf('/dev/sdd / ext4 rw 0 0\nC:\\134 /mnt/c 9p rw 0 0', 'U') }
+  const files: Record<string, Kind> = { '/w/src/a.ts': 'file', '/w/src': 'dir', '/mnt/c/n.txt': 'file' }
+  const env = {
+    ctx: { os: 'linux', cwd: '/w', wsl } as Ctx,
+    look: (abs: string) => files[abs],
+    opens: (abs: string, kind: Kind) => opensSafely(abs, kind, 'windows', new Set<string>()),
+    urlOf: (abs: string, kind: Kind) => wslUrl(abs, kind, wsl),
+  }
+  const SRC = { text: 'src/', url: 'file://wsl.localhost/U/w/src/' }
+  const A = { text: 'a.ts', url: 'file://wsl.localhost/U/w/src/a.ts' }
+  /** The rows of a text that is one block, without the styles that are off. */
+  const rows = (text: string) => {
+    const [block, ...more] = blocks(text, env)
+    return more.length > 0 || typeof block === 'string' ? undefined : block
+  }
+
+  test('a paragraph: styles, links and line breaks', () => {
+    expect(rows('see **the `x` file** src/a.ts,\nor *here*')).toEqual([
+      { marker: '', spans: [{ text: 'see ' }, { text: 'the ', bold: true }, { text: 'x', bold: true, code: true }, { text: ' file', bold: true }, { text: ' ' }, SRC, A, { text: ',' }] },
+      { marker: '', spans: [{ text: 'or ' }, { text: 'here', italic: true }] },
+    ])
+    expect(rows('`cat src/a.ts` and **src/a.ts**')?.[0]?.spans).toEqual([
+      { text: 'cat ', code: true }, { ...SRC, code: true }, { ...A, code: true }, { text: ' and ' }, { ...SRC, bold: true }, { ...A, bold: true },
+    ])
+  })
+
+  test('links: to a file, to the web, bare', () => {
+    expect(rows('[the `x`](src/a.ts) [web](https://e.com/a) https://e.com/b, end')?.[0]?.spans).toEqual([
+      { text: 'the ', url: A.url }, { text: 'x', url: A.url, code: true }, { text: ' ' }, { text: 'web', url: 'https://e.com/a' }, { text: ' ' },
+      { text: 'https://e.com/b', url: 'https://e.com/b' }, { text: ', end' },
+    ])
+  })
+
+  test('lists are numbered and indented as Claude Code does it', () => {
+    const markers = (text: string) => rows(text)?.map(row => row.marker)
+    expect(markers('Files:\n3. src/a.ts\n3. x\n   - y\n   - z\n     1. deep\n3. w')).toBe(undefined)
+    expect(markers('1. src/a.ts\n1. x\n   - y\n   - z\n     1. deep\n1. w')).toEqual(['1. ', '2. ', '   - ', '   - ', '     i. ', '3. '])
+    expect(markers('5. src/a.ts\n   1. x\n   2. y\n9. z')).toEqual(['5. ', '   a. ', '   b. ', '6. '])
+    expect(markers('Files:\n* src/a.ts\n* x')).toEqual(['', '- ', '- '])
+  })
+
+  test('only a block that gains a link is taken, its neighbours stay markdown', () => {
+    const text = '# T\n\ntext\n\nsee src/a.ts\n\n- x\n- y\n'
+    const pieces = blocks(text, env)
+    expect(pieces.map(piece => (typeof piece === 'string' ? piece : piece.length))).toEqual(['# T\n\ntext\n', 1, '\n- x\n- y\n'])
+    // These links Claude Code draws itself.
+    for (const s of ['/mnt/c/n.txt', 'nothing here', '[web](https://e.com)', '']) expect(blocks(s, env)).toEqual([s])
+  })
+
+  test('whatever might be drawn otherwise is left to Claude Code', () => {
+    for (const s of [
+      '## src/a.ts', '> src/a.ts', '| src/a.ts | x |\n|---|---|', '    src/a.ts', 'src/a.ts\n===', 'src/a.ts\n---', '<b>src/a.ts</b>', '[x]: src/a.ts',
+      'src/a.ts ~~x~~', 'src/a.ts ***x***', 'src/a.ts __x__', 'src/a.ts _x_', 'src/a.ts **x', 'src/a.ts a**b**c', 'src/a.ts &amp; x', 'src/a.ts foo/bar#12', 'src/a.ts #12',
+      'src/a.ts ![x](y.png)', 'src/a.ts [x][y]', 'src/a.ts a\\_b', 'src/a.ts\\\nx', 'src/a.ts `open', 'src/a.ts ftp://x', 'src/a.ts www.x.com', 'src/a.ts (https://e.com/a)', 'src/a.ts https://claude.ai/x', 'src/a.ts [x](https://claude.ai/x)', '[**x** `a` b](mailto:x) src/a.ts',
+      // Lists with blank lines, with continuation lines, or with steps no level has.
+      '- src/a.ts\n\n- b', '- a\n\n- src/a.ts', '- src/a.ts\n  more', '- src/a.ts\n\n  more', '- src/a.ts\ntext', '- src/a.ts\n - b', '- [ ] src/a.ts', '- src/a.ts\n1. x', '- src/a.ts\n* x', '1. src/a.ts\n2) x',
+      '- # src/a.ts', '- > src/a.ts', '-', '- - src/a.ts',
+    ]) {
+      expect(blocks(s, env)).toEqual([s])
+    }
+  })
+
+  test('in a list, a number that could pass for a marker keeps to the word before it', () => {
+    const text = (s: string) => rows(s)?.at(-1)?.spans.map(span => span.text).join('')
+    expect(text('- src/a.ts x 5. (y 12); **Task 6) z** 3.5 7.x 8: 1234567890. `n 9. m` end 10.')).toBe('src/a.ts x\u00a05. (y\u00a012); Task\u00a06) z 3.5 7.x 8: 1234567890. n 9. m end\u00a010.')
+    expect(text('src/a.ts x 5. y')).toBe('src/a.ts x 5. y')
+  })
+
+  test('markdown that a mod cannot have drawn alike', () => {
+    for (const s of ['a [b](https://e.com) `[x](y)` c', '[b](file:///C:/a.txt)', '```\n[x](y)\n[x]: y\n```', '']) expect(drawsAlike(s)).toBe(true)
+    // It would show the address, or lose a definition that stands in another piece.
+    for (const s of ['[b](gone.txt)', 'x\n\n[b](mailto:a@b.c)', '![b](a.png)', '[b][1]\n\n[1]: https://e.com', '[b](C:/gone.txt)']) expect(drawsAlike(s)).toBe(false)
+  })
+
+  test('put together, the pieces are the text', () => {
+    const text = 'a src/a.ts\n\n\n- src/a.ts\n- `b` src/\n\n| t |\n|---|\n\nend'
+    const plain = blocks(text, env).map(piece => (typeof piece === 'string' ? piece : piece.map(row => row.marker + row.spans.map(s => s.text).join('')).join('\n')))
+    expect(plain.join('\n')).toBe(text.replaceAll('`', ''))
   })
 })

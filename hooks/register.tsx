@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { SCRIPT_TYPES, candidates, codeLine, editorUrl, fileUrl, hasControls, isEditable, isText, mountsOf, opensSafely, parentOf, pathOfUrl, resolvePath, rewrite, sections, windowsPath, wslUrl } from './paths'
-import type { Env, Kind, Os, Part, Place, Wsl } from './paths'
+import { SCRIPT_TYPES, blocks, candidates, codeLine, drawsAlike, editorUrl, fileUrl, hasControls, isEditable, isText, mountsOf, opensSafely, parentOf, pathOfUrl, resolvePath, rewrite, sections, windowsPath, wslUrl } from './paths'
+import type { Env, Kind, Os, Part, Place, Row, Wsl } from './paths'
 
 /** How long a lookup is trusted: a file rarely vanishes, a missing one may appear soon. */
 const HIT_MS = 60_000
@@ -203,7 +203,7 @@ async function lookUp($: EngineInterface, paths: string[]) {
 const isScript = (path: string) => (SCRIPT_TYPES as readonly string[]).includes(path.slice(path.lastIndexOf('.') + 1).toLowerCase())
 
 /** Looks up the paths in a text and returns them with what `rewrite` needs. */
-async function prepare($: EngineInterface, text: string, requestId: string | undefined, isCode: boolean): Promise<{ env: Env & Required<Pick<Env, 'urlOf'>>; paths: string[] }> {
+async function prepare($: EngineInterface, text: string, requestId: string | undefined, isCode: boolean): Promise<{ env: Env & Required<Pick<Env, 'urlOf'>>; address: Required<Env>['urlOf']; paths: string[] }> {
   const { os, home, wsl, editor, isInVsCode } = await machineOf($)
   const key = requestId ?? ''
   if (key === '' || !cwds.has(key)) cwds.set(key, await $.session.cwd().catch(() => undefined))
@@ -226,12 +226,12 @@ async function prepare($: EngineInterface, text: string, requestId: string | und
   // Under WSL the terminal runs on Windows, except the one of VS Code. A Linux
   // file has an address there too, but in markdown Claude Code takes the
   // `wsl.localhost` in it for a folder of the project. A `Link` keeps it.
+  const address = (abs: string, kind: Kind) => (wsl && !isInVsCode ? wslUrl(abs, kind, wsl) : fileUrl(abs, kind))
   const urlOf = (abs: string, kind: Kind) => {
-    if (!wsl || isInVsCode) return fileUrl(abs, kind)
-    const url = wslUrl(abs, kind, wsl)
+    const url = address(abs, kind)
     return isCode || url?.startsWith('file:///') ? url : undefined
   }
-  return { env: { ctx, look, opens, urlOf, lineHref }, paths }
+  return { env: { ctx, look, opens, urlOf, lineHref }, address, paths }
 }
 
 /**
@@ -336,7 +336,7 @@ export const register: Register = (on, options) => {
     const { text } = e.props
     if (e.surface !== 'terminal' || !/[\\/]/.test(text) || hasControls(text)) return next(e)
 
-    const { env: base, paths } = await prepare($, text, e.requestId, false)
+    const { env: base, address, paths } = await prepare($, text, e.requestId, false)
     const { ctx, look, opens } = base
     const { editor } = await machineOf($)
     const isFullscreen = e.viewport?.isFullscreen === true && !e.props.isSummary
@@ -366,8 +366,18 @@ export const register: Register = (on, options) => {
           lineHref: (abs, at) => (base.lineHref?.(abs, at) === undefined ? undefined : `${urlOf(abs, 'file')}?edit#L${at.line}${at.column === undefined ? '' : `:${at.column}`}`),
         }
     const drawn = rewrite(text, env)
-    if (drawn === text) return next(e)
-    if (!isFullscreen) return next({ ...e, props: { ...e.props, text: drawn } })
+    // On the main screen no click reaches the mod, so there it draws the blocks
+    // with an address that Claude Code's markdown would break.
+    const parts = sections(text)
+    const isSplit = !isFullscreen && !e.props.isSummary && ctx.wsl !== undefined
+    const pieces = parts.map(part => (part.code || !isSplit ? [part.text] : blocks(part.text, { ...base, urlOf: address })))
+    // A `Markdown` of the mod's own takes no address of an editor.
+    const { lineHref: _, ...noLines } = env
+    const markdownEnv = isFullscreen ? env : noLines
+    const all = pieces.flat()
+    const hasRows = all.some(piece => typeof piece !== 'string') && all.every(piece => typeof piece !== 'string' || drawsAlike(rewrite(piece, markdownEnv)))
+    if (!hasRows && drawn === text) return next(e)
+    if (!hasRows && !isFullscreen) return next({ ...e, props: { ...e.props, text: drawn } })
 
     // When the reply names one file of a folder, a click on the folder selects it.
     const files = new Map<string, string[]>()
@@ -376,7 +386,7 @@ export const register: Register = (on, options) => {
       if (kind === undefined || (kind === 'dir' && opens(path, kind))) continue
       files.set(parentOf(path), [...(files.get(parentOf(path)) ?? []), path])
     }
-    const links = [...new Set([...drawn.matchAll(/\]\((file:\/\/[^)]*)\)/g)].map(m => m[1]!))].filter(url => !leftToPanel.has(url)).slice(0, 256)
+    const links = [...new Set([...drawn.matchAll(/\]\((file:\/\/[^)]*)\)/g)].map(m => m[1]!))].filter(url => isFullscreen && !leftToPanel.has(url)).slice(0, 256)
     const { Box, Link, Markdown, Text } = $.ui.resolve(e)
     const onLinkPress = async (link: { href: string }) => {
       const [, url = '', line, column] = /^([^?#]*)(?:\?edit#L(\d+)(?::(\d+))?)?/.exec(link.href) ?? []
@@ -406,21 +416,43 @@ export const register: Register = (on, options) => {
       body.push(
         <Box flexDirection="column" marginTop={/^\s*\n/.test(md) ? 1 : 0} marginBottom={/\n\s*$/.test(md) ? 1 : 0}>
           {links.length > 0 ? (
-            <Markdown key={`reply${body.length || ''}`} text={rewrite(md, env)} pressableLinks={links} onLinkPress={onLinkPress} />
+            <Markdown key={`reply${body.length || ''}`} text={rewrite(md, markdownEnv)} pressableLinks={links} onLinkPress={onLinkPress} />
           ) : (
-            <Markdown text={rewrite(md, env)} />
+            <Markdown text={rewrite(md, markdownEnv)} />
           )}
         </Box>,
       )
     }
-    const parts = sections(text)
+    // In the colors of Claude Code. Its links have the terminal's own blue, which
+    // a mod cannot name: `ide` is the theme's blue.
+    const drawRow = ({ marker, spans }: Row) => (
+      <Box flexDirection="row">
+        {marker === '' ? null : <Text>{marker}</Text>}
+        <Box flexShrink={1}>
+          <Text>
+            {spans.map(({ text, url, code, bold, italic }) => {
+              const color = code ? 'permission' : url === undefined ? undefined : 'ide'
+              const styled = <Text {...(color && { color })} {...(bold && { bold })} {...(italic && { italic })}>{text}</Text>
+              return url === undefined ? styled : <Link href={url}>{styled}</Link>
+            })}
+          </Text>
+        </Box>
+      </Box>
+    )
     const sources = parts.flatMap(part => part.code?.source ?? [])
     const code = sources.length > 0 ? (await prepare($, sources.join('\n'), e.requestId, true)).env : undefined
     const codeEnv: Env | undefined = code && { ...code, fileHref: abs => (isForPanel(abs) ? fileUrl(abs, 'file') : code.urlOf(abs, 'file')) }
-    for (const part of parts) {
+    for (const [i, part] of parts.entries()) {
       const lines = part.code && codeEnv ? part.code.source.split('\n').map(line => codeLine(line, codeEnv)) : []
       if (!part.code || !isLinked(lines)) {
-        pending.push(part.text)
+        for (const piece of pieces[i]!) {
+          if (typeof piece === 'string') {
+            pending.push(piece)
+            continue
+          }
+          if (pending.length > 0) flush()
+          body.push(...piece.map(drawRow))
+        }
         continue
       }
       const { open, close } = part.code
@@ -438,7 +470,7 @@ export const register: Register = (on, options) => {
     if (pending.length > 0) flush()
     return (
       <Box flexDirection="row">
-        <Text>{e.props.isFirstOfReply ? (ctx.os === 'macos' ? '⏺ ' : '● ') : '  '}</Text>
+        <Text color="text">{e.props.isFirstOfReply ? (ctx.os === 'macos' ? '⏺ ' : '● ') : '  '}</Text>
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           {body}
         </Box>

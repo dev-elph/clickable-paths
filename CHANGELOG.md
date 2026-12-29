@@ -8,7 +8,7 @@ What changed in each version of clickable-paths, newest first. Versions follow
 
 ### New
 
-- WSL: links lead to where Windows finds the file, and a click in fullscreen opens it there. Before, every click failed except the one that shows a project file in the panel. On the main screen, Linux files get a link on the line number and in code blocks only: see [WSL](README.md#wsl).
+- WSL: links lead to where Windows finds the file, and a click in fullscreen opens it there. Before, every click failed except the one that shows a project file in the panel. What works where: see [WSL](README.md#wsl).
 
 ### Security
 

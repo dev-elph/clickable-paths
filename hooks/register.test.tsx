@@ -360,8 +360,34 @@ describe('WSL', () => {
     expect(await shown($, on, '/mnt/c/work/n.txt:3')).toBe('[/mnt/c/work/](file:///C:/work/)[n.txt](file:///C:/work/n.txt)[:3](vscode://file/C:/work/n.txt:3)')
   })
 
-  test('main screen: a Linux file links its line only, since Claude Code breaks its address', async ($, on) => {
-    expect(await shown($, on, 'src/a.ts:42 in src/')).toBe('src/a.ts[:42](vscode://vscode-remote/wsl+Ubuntu/w/src/a.ts:42) in src/')
+  const LINE = 'vscode://vscode-remote/wsl+Ubuntu/w/src/a.ts:42'
+  const SRC = 'file://wsl.localhost/Ubuntu/w/src/'
+
+  test('main screen: the mod draws a line with a Linux file, whose address Claude Code would break', async ($, on) => {
+    computer(on, WSL)
+    const seen = engine(on)
+    const ui = await $.ui.mount(reply('# Title\n\n1. **src/a.ts:42** in `src/`\n\n| a |\n|---|\n| src/a.ts:42 |', false))
+    expect(seen).toEqual([])
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.text)).toEqual([`${SRC}src/`, `${SRC}a.ts` + 'a.ts', `${LINE}:42`, `${SRC}src/`])
+    // A `Markdown` of the mod's own takes no address of an editor.
+    expect((await ui.findAll({ type: 'Markdown' })).map(m => m.text)).toEqual(['# Title\n', '\n| a |\n|---|\n| src/a.ts:42 |'])
+    await ui.unmount()
+  })
+
+  test('main screen: where the mod cannot draw it, a Linux file links its line only', async ($, on) => {
+    expect(await shown($, on, '## src/a.ts:42 in src/')).toBe(`## src/a.ts[:42](${LINE}) in src/`)
+  })
+
+  test('main screen: a reply with a link the mod cannot draw is left whole to Claude Code', async ($, on) => {
+    expect(await shown($, on, 'see src/a.ts:42\n\n## [x](gone.txt)')).toBe(`see src/a.ts[:42](${LINE})\n\n## [x](gone.txt)`)
+  })
+
+  test('main screen: code blocks beside such a line keep their links', async ($, on) => {
+    computer(on, WSL)
+    const ui = await $.ui.mount(reply('see src/a.ts\n\n```sh\nls\ncat src/a.ts\n```', false))
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.text)).toEqual([`${SRC}src/`, `${SRC}a.ts` + 'a.ts', `${SRC}src/`, `${SRC}a.ts` + 'a.ts'])
+    expect((await ui.findAll({ type: 'Markdown' })).map(m => m.text)).toEqual(['```sh\nls\n```'])
+    await ui.unmount()
   })
 
   test('in the terminal of VS Code, which runs in Linux, addresses stay Linux ones', async ($, on) => {
