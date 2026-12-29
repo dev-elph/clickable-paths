@@ -120,7 +120,7 @@ Found a way around this? Please [report it privately](https://github.com/dev-elp
 - Your terminal may ask before it opens the editor for a line number.
 - The Cursor setting has not been tried with Cursor itself.
 - In a code block, lines with a path lose their syntax colors. A code block inside a list gets no links.
-- Clicking has been tested with Claude Code 2.1.351 on Windows 11 and on macOS 26.2, in iTerm2 3.7.10, [Apple Terminal](#apple-terminal) (fullscreen only) and the terminal of VS Code. Under WSL 2, clicks in fullscreen have been tested with Claude Code 2.1.352 on Ubuntu 26.04. On other Linux systems only the automated tests have been run. [Reports are welcome](https://github.com/dev-elph/clickable-paths/issues).
+- Clicking has been tested with Claude Code 2.1.351 on Windows 11 and on macOS 26.2, in iTerm2 3.7.10, [Apple Terminal](#apple-terminal) (fullscreen only) and the terminal of VS Code. Under WSL 2, clicks have been tested with Claude Code 2.1.358 on Ubuntu 26.04: on the main screen in Windows Terminal, and in fullscreen. On other Linux systems only the automated tests have been run. [Reports are welcome](https://github.com/dev-elph/clickable-paths/issues).
 
 ## How it works
 
