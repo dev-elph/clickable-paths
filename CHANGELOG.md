@@ -4,6 +4,20 @@ What changed in each version of clickable-paths, newest first. Versions follow
 [semver](https://semver.org): a new minor for new things, a new patch for fixes.
 `claude plugin list` shows the version you have.
 
+## Unreleased
+
+### New
+
+- WSL: links lead to where Windows finds the file, and a click in fullscreen opens it there. Before, every click failed except the one that shows a project file in the panel. On the main screen, Linux files get a link on the line number and in code blocks only: see [WSL](README.md#wsl).
+
+### Security
+
+- Under WSL, the rules for what a click may open are those of Windows, not of Linux.
+
+### Fixed
+
+- In `inline code`, a file without a link and its line number, such as `LICENSE:3`, showed two extra backticks between them.
+
 ## [0.2.0] - 2026-12-17
 
 ### New

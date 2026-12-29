@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { candidates, codeLine, editorUrl, fileUrl, isEditable, pathOfUrl, opensSafely, resolvePath, rewrite, sections } from './paths'
+import { candidates, codeLine, editorUrl, fileUrl, isEditable, mountsOf, pathOfUrl, opensSafely, resolvePath, rewrite, sections, windowsPath, wslUrl } from './paths'
 import type { Ctx, Kind, Place } from './paths'
 
 const WIN: Ctx = { os: 'windows', cwd: 'C:\\code\\app', home: 'C:\\Users\\me' }
@@ -158,6 +158,12 @@ describe('rewrite', () => {
     expect(draw('`git status and/or`')).toBe('`git status and/or`')
   })
 
+  test('backticks: pieces without a link stay one piece of code', () => {
+    // Two pieces of code side by side would show the backticks between them.
+    expect(draw('`C:/work/LICENSE:3`')).toBe('[`C:/work/`](file:///C:/work/)`LICENSE:3`')
+    expect(draw('`cat C:/work/LICENSE:3 x`')).toBe('`cat `[`C:/work/`](file:///C:/work/)`LICENSE:3 x`')
+  })
+
   test('code blocks are left alone, unclosed ones too', () => {
     for (const s of ['```\nC:/work/notes.txt\n```', '```sh\nC:/work/notes.txt', '- x\n  ```\n  C:/work/notes.txt\n  ```', 'text\n\n    C:/work/notes.txt']) {
       expect(draw(s)).toBe(s)
@@ -312,4 +318,102 @@ test('crafted text stays cheap: long words and lines are skipped', () => {
 
 test('candidates lists what rewrite will ask about', () => {
   expect(candidates('`C:/work/notes.txt` and src/main.ts:4', WIN)).toEqual(['C:/work/notes.txt', 'C:/code/app/src/main.ts'])
+})
+
+describe('WSL', () => {
+  // As /proc/mounts has it: a backslash is `\134`, a space `\040`.
+  const TABLE = [
+    '/dev/sdd / ext4 rw,relatime 0 0',
+    'drivers /usr/lib/wsl/drivers 9p ro,aname=drivers 0 0',
+    'C:\\134 /mnt/c 9p rw,aname=drvfs;path=C:\\134;uid=1000 0 0',
+    'D:\\134my\\040files /media/d drvfs rw 0 0',
+    '\\134\\134server\\134share /mnt/z 9p rw 0 0',
+    '/dev/sde /mnt/e ext4 rw 0 0',
+    '/dev/sdf /mnt/c/linux ext4 rw 0 0',
+    '',
+  ].join('\n')
+  const wsl = { distro: 'Ubuntu', mounts: mountsOf(TABLE, 'Ubuntu') }
+  const ctx: Ctx = { os: 'linux', cwd: '/home/me/app', home: '/home/me', wsl }
+
+  test('a path as Windows spells it, by what is really mounted there', () => {
+    for (const [abs, windows] of [
+      ['/mnt/c/work/a b.txt', 'C:/work/a b.txt'],
+      ['/mnt/c', 'C:/'],
+      ['/media/d/x.txt', 'D:/my files/x.txt'],
+      ['/home/me/a.txt', '//wsl.localhost/Ubuntu/home/me/a.txt'],
+      ['/', '//wsl.localhost/Ubuntu/'],
+      ['/mnt/cd/a.txt', '//wsl.localhost/Ubuntu/mnt/cd/a.txt'],
+      // A Linux disk, though its name looks like a drive's.
+      ['/mnt/e/a.txt', '//wsl.localhost/Ubuntu/mnt/e/a.txt'],
+      ['/mnt/c/linux/a.txt', '//wsl.localhost/Ubuntu/mnt/c/linux/a.txt'],
+      ['/mnt/z/a.txt', undefined],
+      ['/usr/lib/wsl/drivers/a.txt', undefined],
+    ] as const) {
+      expect(windowsPath(abs, wsl)).toBe(windows)
+    }
+  })
+
+  test('Linux and Windows spellings land on the same file', () => {
+    for (const s of ['/mnt/c/work/a.txt', 'C:\\work\\a.txt', 'c:/work/a.txt', 'C:\\work\\x\\..\\a.txt']) expect(resolvePath(s, ctx)).toBe('/mnt/c/work/a.txt')
+    for (const s of ['a.txt', '~/app/a.txt', '\\\\wsl.localhost\\Ubuntu\\home\\me\\app\\a.txt', '\\\\wsl$\\ubuntu\\home\\me\\app\\a.txt', '//wsl.localhost/Ubuntu/home/me/app/a.txt']) {
+      expect(resolvePath(s, ctx)).toBe('/home/me/app/a.txt')
+    }
+  })
+
+  test('servers, other distributions and drives that are not mounted are refused', () => {
+    for (const s of ['\\\\server\\share\\a.txt', '//server/share/a.txt', '\\\\wsl.localhost\\Debian\\home\\a.txt', 'X:\\a.txt', '/mnt/z/a.txt']) expect(resolvePath(s, ctx)).toBe(undefined)
+  })
+
+  test('names Windows would read as another one are refused, in WSL only', () => {
+    for (const s of ['/home/me/a.txt /b.txt', '/home/me/a./b.txt', '/home/me/x\\..\\evil.txt', '/home/me/a.txt:hidden', '/home/me/a"b.txt', '/home/me/x.{ED7BA470-8E54-465E-825C-99712043E01C}']) {
+      expect(resolvePath(s, ctx)).toBe(undefined)
+      expect(resolvePath(s, { os: 'linux' })).toBe(s)
+    }
+  })
+
+  test('addresses, there and back', () => {
+    expect(wslUrl('/mnt/c/work/a b.txt', 'file', wsl)).toBe('file:///C:/work/a%20b.txt')
+    expect(wslUrl('/mnt/c', 'dir', wsl)).toBe('file:///C:/')
+    expect(wslUrl('/home/me/x(1).txt', 'file', wsl)).toBe('file://wsl.localhost/Ubuntu/home/me/x%281%29.txt')
+    expect(wslUrl('/home/me/docs', 'dir', wsl)).toBe('file://wsl.localhost/Ubuntu/home/me/docs/')
+    expect(wslUrl('/mnt/z/a.txt', 'file', wsl)).toBe(undefined)
+    for (const abs of ['/mnt/c/work/a b.txt', '/home/me/x(1).txt']) expect(pathOfUrl(wslUrl(abs, 'file', wsl)!, ctx)).toBe(abs)
+    expect(pathOfUrl('file:///home/me/a.txt', ctx)).toBe('/home/me/a.txt')
+    expect(pathOfUrl('file://server/share/a.txt', ctx)).toBe(undefined)
+  })
+
+  test('the editor opens a Linux file through its WSL connection', () => {
+    const at = { line: 42, column: 7 }
+    expect(editorUrl('vscode', '/mnt/c/work/a.ts', at, wsl)).toBe('vscode://file/C:/work/a.ts:42:7')
+    expect(editorUrl('vscode', '/home/me/a b.ts', at, wsl)).toBe('vscode://vscode-remote/wsl+Ubuntu/home/me/a%20b.ts:42:7')
+  })
+
+  const files: Record<string, Kind> = { '/mnt/c/work/notes.txt': 'file', '/mnt/c/work': 'dir', '/home/me/app/src/main.ts': 'file', '/home/me/app/src': 'dir' }
+  const env = {
+    ctx,
+    look: (abs: string) => files[abs],
+    opens: (abs: string, kind: Kind) => opensSafely(abs, kind, 'windows', new Set<string>()),
+    lineHref: (abs: string, at: Place) => editorUrl('vscode', abs, at, wsl),
+  }
+
+  test('Windows spellings in a reply, in backticks and in code', () => {
+    const urlOf = (abs: string, kind: Kind) => wslUrl(abs, kind, wsl)
+    expect(rewrite('see `C:\\work\\notes.txt`', { ...env, urlOf })).toBe('see [`C:\\work\\`](file:///C:/work/)[`notes.txt`](file:///C:/work/notes.txt)')
+    expect(codeLine('cat \\\\wsl.localhost\\Ubuntu\\home\\me\\app\\src\\main.ts', { ...env, urlOf })).toEqual([
+      { text: 'cat ' },
+      { text: '\\\\wsl.localhost\\Ubuntu\\home\\me\\app\\src\\', url: 'file://wsl.localhost/Ubuntu/home/me/app/src/' },
+      { text: 'main.ts', url: 'file://wsl.localhost/Ubuntu/home/me/app/src/main.ts' },
+    ])
+  })
+
+  test('without an address the name stays text, the line number does not', () => {
+    const none = { ...env, urlOf: () => undefined }
+    const line = 'vscode://vscode-remote/wsl+Ubuntu/home/me/app/src/main.ts:42'
+    expect(rewrite('src/main.ts:42 in src/', none)).toBe(`src/main.ts[:42](${line}) in src/`)
+    expect(rewrite('[main.ts:42](src/main.ts#L42)', none)).toBe(`main.ts[:42](${line})`)
+    expect(rewrite('[the parser](src/main.ts)', none)).toBe('the parser')
+    expect(rewrite('`src/main.ts:42`', none)).toBe(`\`src/main.ts\`[\`:42\`](${line})`)
+    expect(rewrite('`cat src/main.ts:42 x`', none)).toBe(`\`cat src/main.ts\`[\`:42\`](${line})\` x\``)
+    for (const s of ['`src/main.ts`', '`cat src/main.ts`', '` src/main.ts `']) expect(rewrite(s, none)).toBe(s)
+  })
 })

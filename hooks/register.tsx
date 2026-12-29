@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import { SCRIPT_TYPES, candidates, codeLine, editorUrl, fileUrl, hasControls, isEditable, isText, opensSafely, parentOf, pathOfUrl, resolvePath, rewrite, sections } from './paths'
-import type { Env, Kind, Os, Part, Place } from './paths'
+import { SCRIPT_TYPES, candidates, codeLine, editorUrl, fileUrl, hasControls, isEditable, isText, mountsOf, opensSafely, parentOf, pathOfUrl, resolvePath, rewrite, sections, windowsPath, wslUrl } from './paths'
+import type { Env, Kind, Os, Part, Place, Wsl } from './paths'
 
 /** How long a lookup is trusted: a file rarely vanishes, a missing one may appear soon. */
 const HIT_MS = 60_000
@@ -64,7 +64,7 @@ const EDITORS = {
 } as const
 
 type Editor = { scheme: string; exe: string }
-type Machine = { os: Os; home: string | undefined; systemRoot: string; isInVsCode: boolean; editor: Editor | undefined }
+type Machine = { os: Os; wsl: Wsl | undefined; home: string | undefined; systemRoot: string; isInVsCode: boolean; editor: Editor | undefined }
 
 /** What the person chose in /config. */
 let settings = { isPanelOn: true, editor: 'vscode' }
@@ -88,13 +88,43 @@ async function readMachine($: EngineInterface): Promise<Machine> {
   const os: Os = sysname === 'Windows_NT' ? 'windows' : sysname === 'Darwin' ? 'macos' : 'linux'
   const home = os === 'windows' ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
   const root = os === 'windows' ? await $.env.get('SystemRoot') : undefined
+  const wsl = os === 'linux' ? await readWsl($) : undefined
   return {
     os,
+    wsl,
     home,
     systemRoot: root !== undefined && /^[A-Za-z]:\\/.test(root) ? root : 'C:\\Windows',
     isInVsCode: (await $.env.get('TERM_PROGRAM')) === 'vscode',
-    editor: await findEditor($, os),
+    editor: await (wsl ? findEditorFromWsl($, wsl) : findEditor($, os)),
   }
+}
+
+/** How Windows reaches the files, when this Linux is WSL and has the drive with Windows on it. */
+async function readWsl($: EngineInterface): Promise<Wsl | undefined> {
+  const distro = await $.env.get('WSL_DISTRO_NAME')
+  if (distro === undefined || !/^[\w.-]+$/.test(distro)) return undefined
+  const mounts = await $.fs.read('/proc/mounts').then(table => mountsOf(table, distro), () => [])
+  return mounts.some(mount => mount.windows === 'C:') ? { distro, mounts } : undefined
+}
+
+/**
+ * The chosen editor on Windows. WSL puts the folders of Windows' PATH in its
+ * own, and both editors have one there: `.../Microsoft VS Code/bin`.
+ */
+async function findEditorFromWsl($: EngineInterface, wsl: Wsl): Promise<Editor | undefined> {
+  if (!(settings.editor in EDITORS)) return undefined
+  const { scheme, windows } = EDITORS[settings.editor as keyof typeof EDITORS]
+  const folders = ((await $.env.get('PATH')) ?? '').split(':')
+  for (const place of windows) {
+    const name = `/${place.slice(0, place.indexOf('/'))}/`.toLowerCase()
+    for (const folder of folders) {
+      const at = folder.toLowerCase().indexOf(name)
+      const exe = at < 0 ? undefined : resolvePath(`${folder.slice(0, at)}/${place}`, { os: 'linux', wsl })
+      if (exe === undefined || windowsPath(exe, wsl)?.startsWith('//') !== false) continue
+      if (await $.fs.stat(exe).then(s => s.kind === 'file', () => false)) return { scheme, exe }
+    }
+  }
+  return undefined
 }
 
 /** The chosen editor, if it is installed. */
@@ -114,16 +144,22 @@ async function findEditor($: EngineInterface, os: Os): Promise<Editor | undefine
   return undefined
 }
 
+/** A path as a Windows program takes it. */
+const forWindows = (abs: string, wsl: Wsl | undefined) => ((wsl && windowsPath(abs, wsl)) ?? abs).replaceAll('/', '\\')
+
 /**
  * Programs go by their full path and start in the Windows folder: by name,
  * Windows would first look in the project, where one may have been planted.
  */
-async function powershell($: EngineInterface, script: string, env: Record<string, string>) {
-  const { systemRoot } = await machineOf($)
+async function powershell($: EngineInterface, script: string, variables: Record<string, string>) {
+  const { systemRoot, wsl } = await machineOf($)
+  const env = { ...variables, CLICKABLE_EXPLORER: `${systemRoot}\\explorer.exe` }
   const exe = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
-  return $.process.run([exe, '-NoProfile', '-NonInteractive', '-Command', script], {
-    cwd: systemRoot,
-    env: { ...env, CLICKABLE_EXPLORER: `${systemRoot}\\explorer.exe` },
+  // WSL starts it by its Linux path, and hands it only the variables named in WSLENV.
+  const here = (path: string) => (wsl && resolvePath(path, { os: 'linux', wsl })) ?? path
+  return $.process.run([here(exe), '-NoProfile', '-NonInteractive', '-Command', script], {
+    cwd: here(systemRoot),
+    env: wsl ? { ...env, WSLENV: Object.keys(env).join(':') } : env,
   })
 }
 
@@ -167,26 +203,35 @@ async function lookUp($: EngineInterface, paths: string[]) {
 const isScript = (path: string) => (SCRIPT_TYPES as readonly string[]).includes(path.slice(path.lastIndexOf('.') + 1).toLowerCase())
 
 /** Looks up the paths in a text and returns them with what `rewrite` needs. */
-async function prepare($: EngineInterface, text: string, requestId: string | undefined, isCode: boolean): Promise<{ env: Env; paths: string[] }> {
-  const { os, home } = await machineOf($)
+async function prepare($: EngineInterface, text: string, requestId: string | undefined, isCode: boolean): Promise<{ env: Env & Required<Pick<Env, 'urlOf'>>; paths: string[] }> {
+  const { os, home, wsl, editor, isInVsCode } = await machineOf($)
   const key = requestId ?? ''
   if (key === '' || !cwds.has(key)) cwds.set(key, await $.session.cwd().catch(() => undefined))
-  const ctx = { os, home, cwd: cwds.get(key) }
+  const ctx = { os, home, wsl, cwd: cwds.get(key) }
 
   const paths = candidates(text, ctx, isCode)
   const look = (abs: string) => known.get(abs)?.kind
   if (paths.length > 0) await lookUp($, paths)
   // Their folders too: a folder may be a link to something a click would run.
   await lookUp($, [...new Set(paths.filter(path => look(path) !== undefined).map(parentOf))])
+  // Under WSL it is Windows that opens the file, so its rules hold.
+  const opener = wsl ? 'windows' : os
   const opens = (abs: string, kind: Kind) => {
     const real = resolvePath(known.get(abs)?.real ?? '', ctx)
-    return real !== undefined && opensSafely(abs, kind, os, editable) && opensSafely(real, kind, os, editable)
+    return real !== undefined && opensSafely(abs, kind, opener, editable) && opensSafely(real, kind, opener, editable)
   }
-  if (os === 'windows' && !isAsked && paths.some(path => look(path) === 'file' && isScript(path))) void askOpeners($).catch(() => undefined)
-  const { editor } = await machineOf($)
+  if (opener === 'windows' && !isAsked && paths.some(path => look(path) === 'file' && isScript(path))) void askOpeners($).catch(() => undefined)
   const lineHref = (abs: string, at: Place) =>
-    editor && isEditable(abs) && resolvePath(known.get(abs)?.real ?? '', ctx) !== undefined ? editorUrl(editor.scheme, abs, at) : undefined
-  return { env: { ctx, look, opens, lineHref }, paths }
+    editor && isEditable(abs) && resolvePath(known.get(abs)?.real ?? '', ctx) !== undefined ? editorUrl(editor.scheme, abs, at, wsl) : undefined
+  // Under WSL the terminal runs on Windows, except the one of VS Code. A Linux
+  // file has an address there too, but in markdown Claude Code takes the
+  // `wsl.localhost` in it for a folder of the project. A `Link` keeps it.
+  const urlOf = (abs: string, kind: Kind) => {
+    if (!wsl || isInVsCode) return fileUrl(abs, kind)
+    const url = wslUrl(abs, kind, wsl)
+    return isCode || url?.startsWith('file:///') ? url : undefined
+  }
+  return { env: { ctx, look, opens, urlOf, lineHref }, paths }
 }
 
 /**
@@ -197,13 +242,13 @@ async function prepare($: EngineInterface, text: string, requestId: string | und
  * a `docs.exe` beside it.
  */
 async function openPath($: EngineInterface, abs: string, how: 'file' | 'folder' | 'select') {
-  const { os } = await machineOf($)
+  const { os, wsl } = await machineOf($)
   const run = () => {
-    if (os === 'windows') {
+    if (os === 'windows' || wsl) {
       const explorer = (option: string) =>
         `Start-Process -FilePath $env:CLICKABLE_EXPLORER -ArgumentList ('${option}' + [char]34 + $env:CLICKABLE_PATH + [char]34) -ErrorAction Stop`
       const script = how === 'file' ? 'Invoke-Item -LiteralPath $env:CLICKABLE_PATH -ErrorAction Stop' : explorer(how === 'select' ? '/select,' : '')
-      return powershell($, script, { CLICKABLE_PATH: abs.replaceAll('/', '\\') })
+      return powershell($, script, { CLICKABLE_PATH: forWindows(abs, wsl) })
     }
     if (os === 'macos') return $.process.run(how === 'select' ? ['/usr/bin/open', '-R', abs] : ['/usr/bin/open', abs], { cwd: '/' })
     return $.process.run(['xdg-open', how === 'select' ? parentOf(abs) : abs], { cwd: '/' })
@@ -214,15 +259,19 @@ async function openPath($: EngineInterface, abs: string, how: 'file' | 'folder' 
 
 /** Opens a file in the editor at a line. The editor shows a file and never runs it. */
 async function openAtLine($: EngineInterface, editor: Editor, abs: string, at: Place) {
-  const { os } = await machineOf($)
+  const { os, wsl } = await machineOf($)
   const place = `:${at.line}${at.column === undefined ? '' : `:${at.column}`}`
-  const run = () =>
-    os === 'windows'
-      ? powershell($, "Start-Process -FilePath $env:CLICKABLE_EDITOR -ArgumentList ('--goto ' + [char]34 + $env:CLICKABLE_PATH + [char]34) -ErrorAction Stop", {
-          CLICKABLE_EDITOR: editor.exe.replaceAll('/', '\\'),
-          CLICKABLE_PATH: abs.replaceAll('/', '\\') + place,
-        })
-      : $.process.run([editor.exe, '--goto', abs + place], { cwd: '/' })
+  const run = () => {
+    if (os !== 'windows' && !wsl) return $.process.run([editor.exe, '--goto', abs + place], { cwd: '/' })
+    // A Linux file opens through the editor's own connection to WSL, by its Linux path.
+    const isRemote = wsl !== undefined && windowsPath(abs, wsl)?.startsWith('//') === true
+    const remote = isRemote ? "'--remote ' + $env:CLICKABLE_REMOTE + ' " : "'"
+    return powershell($, `Start-Process -FilePath $env:CLICKABLE_EDITOR -ArgumentList (${remote}--goto ' + [char]34 + $env:CLICKABLE_PATH + [char]34) -ErrorAction Stop`, {
+      CLICKABLE_EDITOR: forWindows(editor.exe, wsl),
+      CLICKABLE_PATH: (isRemote ? abs : forWindows(abs, wsl)) + place,
+      ...(isRemote ? { CLICKABLE_REMOTE: `wsl+${wsl.distro}` } : {}),
+    })
+  }
   const result = await run().catch(() => undefined)
   if (result?.exitCode !== 0) $.ui.toast(`Could not open ${abs}${place}`)
 }
@@ -299,18 +348,22 @@ export const register: Register = (on, options) => {
     const isBeside = isFullscreen && (await hasPanel($, cwd, e.viewport?.columns ?? 0))
     const same = (path: string) => (ctx.os === 'windows' ? path.toLowerCase() : path)
     const isInProject = (abs: string) => cwd !== undefined && same(abs).startsWith(`${same(cwd).replace(/\/$/, '')}/`)
+    const isForPanel = (abs: string) => isBeside && isInProject(abs) && isText(abs)
     const leftToPanel = new Set<string>()
+    // The mod answers the click, so a path needs no address the terminal knows.
+    const urlOf = (abs: string, kind: Kind) => base.urlOf(abs, kind) ?? fileUrl(abs, kind)
     const env: Env = !isFullscreen
       ? base
       : {
           ...base,
+          urlOf,
           fileHref: (abs, at) => {
-            if (!isBeside || !isInProject(abs) || !isText(abs)) return fileUrl(abs, 'file')
+            if (!isForPanel(abs)) return urlOf(abs, 'file')
             const url = `${fileUrl(abs, 'file')}${at ? `?#L${at.line}` : ''}`
             leftToPanel.add(url)
             return url
           },
-          lineHref: (abs, at) => (base.lineHref?.(abs, at) === undefined ? undefined : `${fileUrl(abs, 'file')}?edit#L${at.line}${at.column === undefined ? '' : `:${at.column}`}`),
+          lineHref: (abs, at) => (base.lineHref?.(abs, at) === undefined ? undefined : `${urlOf(abs, 'file')}?edit#L${at.line}${at.column === undefined ? '' : `:${at.column}`}`),
         }
     const drawn = rewrite(text, env)
     if (drawn === text) return next(e)
@@ -362,9 +415,10 @@ export const register: Register = (on, options) => {
     }
     const parts = sections(text)
     const sources = parts.flatMap(part => part.code?.source ?? [])
-    const code = sources.length > 0 ? await prepare($, sources.join('\n'), e.requestId, true) : undefined
+    const code = sources.length > 0 ? (await prepare($, sources.join('\n'), e.requestId, true)).env : undefined
+    const codeEnv: Env | undefined = code && { ...code, fileHref: abs => (isForPanel(abs) ? fileUrl(abs, 'file') : code.urlOf(abs, 'file')) }
     for (const part of parts) {
-      const lines = part.code && code ? part.code.source.split('\n').map(line => codeLine(line, code.env)) : []
+      const lines = part.code && codeEnv ? part.code.source.split('\n').map(line => codeLine(line, codeEnv)) : []
       if (!part.code || !isLinked(lines)) {
         pending.push(part.text)
         continue

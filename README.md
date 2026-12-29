@@ -37,6 +37,7 @@ Start a new session, or run `/reload-plugins` in an open one. To turn it off: `c
 | --- | --- |
 | Windows | `C:/x`, `C:\x`, `/c/x` (Git Bash) |
 | macOS, Linux | `/Users/x`, `/home/x` |
+| WSL | `/home/x`, `/mnt/c/x`, `C:\x`, `\\wsl.localhost\Ubuntu\x` |
 | Everywhere | `~/x`, `./x`, `../x`, `src/x.ts` |
 
 - **Only paths that exist.** Each one is checked on disk first, so `and/or` stays text and there are no dead links.
@@ -72,6 +73,20 @@ FORCE_HYPERLINK=1 claude
 
 Then click without Cmd. On the main screen the links look right, but Apple Terminal does not open them. iTerm2 and the terminal of VS Code need none of this.
 
+### WSL
+
+Under WSL, Claude Code runs in Linux, while your terminal, Explorer and editor run on Windows and know the same files by other names. The mod translates between the two:
+
+| | Main screen | Fullscreen |
+| --- | --- | --- |
+| Files on a Windows drive (`/mnt/c/...`) | folder, name and line number | the same |
+| Linux files (`/home/...`) | the line number, and everything in code blocks | folder, name and line number |
+
+- **Use fullscreen for Linux files.** On the main screen Claude Code (2.1.352) turns the address Windows needs, `file://wsl.localhost/...`, into a path that does not exist. So the mod leaves the folder and the name as text there.
+- **The line number of a Linux file** opens in VS Code through its WSL extension.
+- **VS Code asks once** whether to allow the host `wsl.localhost`, when a Linux file first opens in it by its name.
+- **A click in fullscreen takes a second or two**, because it starts Windows PowerShell.
+
 ## Settings
 
 In Claude Code, run `/config`:
@@ -88,9 +103,9 @@ A reply can name any file, including one planted in a repository you just cloned
 - **Only known file types open**: documents, data, source code, images, audio and video. For everything else, such as `.exe`, `.bat`, `.msi`, `.app`, `.csproj`, archives or an unknown type, only the folder is a link.
 - **The name of a file without an extension is never a link.** Asked to open `LICENSE`, Windows runs a `LICENSE.exe` lying beside it.
 - **A line number goes to your editor**, which shows a file and never runs it. So `build.sh:12` has a link even where `build.sh` has none.
-- **Scripts are linked only when that is safe.** On Windows the mod asks the system what opens `.js`, `.py`, `.sh` and other script types. If it is an interpreter, only the folder is a link.
+- **Scripts are linked only when that is safe.** On Windows the mod asks the system what opens `.js`, `.py`, `.sh` and other script types. If it is an interpreter, only the folder is a link. Under WSL the rules are those of Windows, which opens the file.
 - **Links on disk are followed first.** A `notes.md` that leads to a program or to a server is not linked.
-- **Network paths are skipped.** Checking `\\server\share` would contact another computer.
+- **Network paths are skipped.** Checking `\\server\share` would contact another computer. Under WSL, the files of your own distribution at `\\wsl.localhost` are not skipped.
 - **Nothing leaves your machine.** No network calls and no telemetry. The stored conversation, `/copy` and what Claude sees stay as they were.
 
 What opens is as safe as opening it by hand, no safer: an HTML file runs in your browser, and a Word or Excel file from a stranger is still a stranger's. Links that Claude writes itself to places that do not exist on your disk are left as they are.
@@ -104,7 +119,7 @@ Found a way around this? Please [report it privately](https://github.com/dev-elp
 - Your terminal may ask before it opens the editor for a line number.
 - The Cursor setting has not been tried with Cursor itself.
 - In a code block, lines with a path lose their syntax colors. A code block inside a list gets no links.
-- Clicking has been tested with Claude Code 2.1.351 on Windows 11 and on macOS 26.2, in iTerm2 3.7.10, [Apple Terminal](#apple-terminal) (fullscreen only) and the terminal of VS Code. On Linux only the automated tests have been run. [Reports are welcome](https://github.com/dev-elph/clickable-paths/issues).
+- Clicking has been tested with Claude Code 2.1.351 on Windows 11 and on macOS 26.2, in iTerm2 3.7.10, [Apple Terminal](#apple-terminal) (fullscreen only) and the terminal of VS Code. Under WSL 2, clicks in fullscreen have been tested with Claude Code 2.1.352 on Ubuntu 26.04. On other Linux systems only the automated tests have been run. [Reports are welcome](https://github.com/dev-elph/clickable-paths/issues).
 
 ## How it works
 

@@ -16,7 +16,17 @@ export type Ctx = {
   cwd?: string | undefined
   /** The home directory, for `~/`. */
   home?: string | undefined
+  /** Set under WSL, where `os` is `linux`. */
+  wsl?: Wsl | undefined
 }
+
+/**
+ * WSL is Linux, but what opens a file there is a Windows program, and Windows
+ * has other names for the same files.
+ */
+export type Wsl = { distro: string; mounts: readonly Mount[] }
+/** A mounted file system, and its folder as Windows spells it; undefined when Windows must not or cannot open it. */
+export type Mount = { at: string; windows: string | undefined }
 
 export type Env = {
   ctx: Ctx
@@ -24,8 +34,10 @@ export type Env = {
   look: (abs: string) => Kind | undefined
   /** Whether a click may open it; if not, only its folder is a link. */
   opens: (abs: string, kind: Kind) => boolean
-  /** The address of a file's name, when not the plain `file://` one. */
-  fileHref?: (abs: string, at: Place | undefined) => string
+  /** The address of a path, when not the plain `file://` one; undefined leaves it as text. */
+  urlOf?: (abs: string, kind: Kind) => string | undefined
+  /** The address of a file's name, when not the one of `urlOf`. */
+  fileHref?: (abs: string, at: Place | undefined) => string | undefined
   /** The address of a line number after a file; undefined leaves it as text. */
   lineHref?: (abs: string, at: Place) => string | undefined
 }
@@ -57,9 +69,46 @@ export const hasControls = (text: string) => /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.tes
  * a folder called `x.{class id}` for the program of that class.
  */
 const MISREAD = /[. ]$|\.\{[0-9a-f-]{36}\}$/i
+/** Characters Linux allows in a name and Windows does not: there the path would be another one. */
+const NOT_IN_WINDOWS = /[\\:"<>|?*]/
 /** Folders that mount a server on access, and ones that hold no files. */
 const NOT_LOCAL = /^\/(?:net|Network|afs|dev|proc|sys)(?:\/|$)/i
 const NOT_LOCAL_MACOS = /^(?:\/System\/Volumes\/Data)?\/(?:net|Network|home)(?:\/|$)/i
+
+/** The mounts in the text of `/proc/mounts`, which writes a space as `\040`. */
+export function mountsOf(table: string, distro: string): Mount[] {
+  return table.split('\n').flatMap(line => {
+    const [source = '', at = '', type = ''] = line.split(' ').map(field => field.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))))
+    if (!at.startsWith('/')) return []
+    if (!/^(?:9p|drvfs|virtiofs)$/.test(type)) return [{ at, windows: `//wsl.localhost/${distro}${at === '/' ? '' : at}` }]
+    // A folder of Windows: of a drive, or of a server, which is left alone.
+    const isDrive = /^[A-Za-z]:(?:\\|$)/.test(source)
+    return [{ at, windows: isDrive ? source.replaceAll('\\', '/').replace(/\/$/, '') : undefined }]
+  })
+}
+
+const isUnder = (abs: string, folder: string) => folder === '/' || abs === folder || abs.startsWith(`${folder}/`)
+
+/** A WSL path as Windows spells it, with forward slashes: `C:/work`, `//wsl.localhost/Ubuntu/home/me`. */
+export function windowsPath(abs: string, { mounts }: Wsl): string | undefined {
+  let mount: Mount | undefined
+  // The deepest one holds the file; of two on one folder, the later one.
+  for (const m of mounts) if (isUnder(abs, m.at) && m.at.length >= (mount?.at.length ?? 0)) mount = m
+  if (mount?.windows === undefined) return undefined
+  const path = mount.windows + (mount.at === '/' ? abs : abs.slice(mount.at.length))
+  return path.endsWith(':') ? `${path}/` : path
+}
+
+/** The WSL path for a Windows spelling: `C:\work`, `\\wsl.localhost\Ubuntu\home\me`. */
+function fromWindows(spelled: string, { distro, mounts }: Wsl): string | undefined {
+  const [, drive, inDrive] = /^([A-Za-z]:)([\\/].*)$/s.exec(spelled) ?? []
+  if (drive !== undefined) {
+    const mount = mounts.findLast(m => m.windows?.toUpperCase() === drive.toUpperCase())
+    return mount && mount.at + inDrive!.replaceAll('\\', '/')
+  }
+  const [, name, inDistro] = /^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)([\\/].*)?$/is.exec(spelled) ?? []
+  return name?.toLowerCase() === distro.toLowerCase() ? (inDistro ?? '/').replaceAll('\\', '/') : undefined
+}
 
 /**
  * The absolute path for a spelling, `.` and `..` folded. Network paths
@@ -69,7 +118,7 @@ const NOT_LOCAL_MACOS = /^(?:\/System\/Volumes\/Data)?\/(?:net|Network|home)(?:\
 export function resolvePath(spelled: string, ctx: Ctx): string | undefined {
   const isWindows = ctx.os === 'windows'
   const slashes = (p: string) => (isWindows ? p.replaceAll('\\', '/') : p)
-  let path = slashes(spelled)
+  let path = (ctx.wsl && fromWindows(spelled, ctx.wsl)) ?? slashes(spelled)
 
   if (path === '' || path.startsWith('//') || UNSAFE.test(path)) return undefined
 
@@ -100,8 +149,9 @@ export function resolvePath(spelled: string, ctx: Ctx): string | undefined {
     if (part === '..') parts.pop()
     else parts.push(part)
   }
-  if (isWindows && parts.some(part => MISREAD.test(part))) return undefined
+  if ((isWindows || ctx.wsl) && parts.some(part => MISREAD.test(part))) return undefined
   const abs = `${drive}/${parts.join('/')}`
+  if (ctx.wsl && (NOT_IN_WINDOWS.test(abs) || windowsPath(abs, ctx.wsl) === undefined)) return undefined
   if (!isWindows && (NOT_LOCAL.test(abs) || (ctx.os === 'macos' && NOT_LOCAL_MACOS.test(abs)))) return undefined
   return abs
 }
@@ -123,14 +173,27 @@ export function fileUrl(abs: string, kind: Kind): string {
   return `file://${body.startsWith('/') ? '' : '/'}${body}${end}`
 }
 
-/** The address that has an editor open a file at a line: `vscode://file/C:/work/a.ts:42`. */
-export function editorUrl(scheme: string, abs: string, at: Place): string {
-  return `${scheme}://file${fileUrl(abs, 'file').slice('file://'.length)}:${at.line}${at.column === undefined ? '' : `:${at.column}`}`
+/** The `file://` URL of a WSL path for a terminal, which runs on Windows. */
+export function wslUrl(abs: string, kind: Kind, wsl: Wsl): string | undefined {
+  const path = windowsPath(abs, wsl)
+  if (path === undefined || !path.startsWith('//')) return path && fileUrl(path, kind)
+  return fileUrl(path.slice(1), kind).replace('file:///', 'file://')
+}
+
+/**
+ * The address that has an editor open a file at a line: `vscode://file/C:/work/a.ts:42`.
+ * A Linux file in WSL goes through the editor's connection to the distribution.
+ */
+export function editorUrl(scheme: string, abs: string, at: Place, wsl?: Wsl): string {
+  const onWindows = wsl ? windowsPath(abs, wsl) : abs
+  const isRemote = wsl !== undefined && onWindows?.startsWith('//') !== false
+  const path = fileUrl(isRemote ? abs : onWindows!, 'file').slice('file://'.length)
+  return `${scheme}://${isRemote ? `vscode-remote/wsl+${wsl.distro}` : 'file'}${path}:${at.line}${at.column === undefined ? '' : `:${at.column}`}`
 }
 
 /** The path of a `file://` URL; undefined for a host other than this one. */
 export function pathOfUrl(url: string, ctx: Ctx): string | undefined {
-  const m = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(url)
+  const m = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(url) ?? (ctx.wsl && /^file:(\/\/wsl(?:\.localhost|\$)\/.*)$/i.exec(url))
   if (!m) return undefined
   let path: string
   try {
@@ -138,7 +201,7 @@ export function pathOfUrl(url: string, ctx: Ctx): string | undefined {
   } catch {
     return undefined
   }
-  if (ctx.os === 'windows') path = path.replace(/^\/(?=[A-Za-z]:)/, '')
+  if (ctx.os === 'windows' || ctx.wsl) path = path.replace(/^\/(?=[A-Za-z]:)/, '')
   return resolvePath(path, ctx)
 }
 
@@ -230,6 +293,11 @@ const escapeLabel = (s: string) => s.replace(/[\\`*_[\]<>~|]/g, c => `\\${c}`)
 /** A piece of text, linked or not. */
 export type Part = { text: string; url?: string }
 
+function addressOf(abs: string, kind: Kind, at: Place | undefined, env: Env): string | undefined {
+  if (kind === 'file' && env.fileHref) return env.fileHref(abs, at)
+  return env.urlOf ? env.urlOf(abs, kind) : fileUrl(abs, kind)
+}
+
 /**
  * A found path in pieces. A file is two links: everything up to the last slash
  * opens the folder, the name opens the file. A line number may be a third, to
@@ -239,8 +307,8 @@ export type Part = { text: string; url?: string }
 function partsOf(f: Found, env: Env): Part[] {
   const at = f.kind === 'file' ? placeOf(f.suffix) : undefined
   const link = (text: string, abs: string, kind: Kind): Part => {
-    if (!env.opens(abs, kind)) return { text }
-    return { text, url: (kind === 'file' ? env.fileHref?.(abs, at) : undefined) ?? fileUrl(abs, kind) }
+    const url = env.opens(abs, kind) ? addressOf(abs, kind, at, env) : undefined
+    return url === undefined ? { text } : { text, url }
   }
   const lineUrl = at && env.lineHref?.(f.abs, at)
 
@@ -254,10 +322,18 @@ function partsOf(f: Found, env: Env): Part[] {
 }
 
 /** @param style how a piece is written in markdown: escaped, or in backticks */
-const draw = (f: Found, env: Env, style: (text: string) => string) =>
-  partsOf(f, env)
-    .map(({ text, url }) => (url === undefined ? style(text) : `[${style(text)}](${url})`))
-    .join('')
+const draw = (f: Found, env: Env, style: (text: string) => string) => drawParts(partsOf(f, env), style)
+
+/** Neighbours without a link become one: `a` and `b` in backticks, side by side, would show the ticks between them. */
+function drawParts(parts: Part[], style: (text: string) => string): string {
+  const joined: Part[] = []
+  for (const part of parts) {
+    const last = joined.at(-1)
+    if (last && last.url === undefined && part.url === undefined) joined[joined.length - 1] = { text: last.text + part.text }
+    else joined.push(part)
+  }
+  return joined.map(({ text, url }) => (url === undefined ? style(text) : `[${style(text)}](${url})`)).join('')
+}
 
 /** Markdown strips one space from each side of code that has both: add them back. */
 const inCode = (ticks: string) => (text: string) => {
@@ -266,9 +342,9 @@ const inCode = (ticks: string) => (text: string) => {
 }
 
 /** Where a path may begin in plain text. */
-const startOf = (os: Os) => {
+const startOf = ({ os, wsl }: Ctx) => {
   const sep = os === 'windows' ? '[\\\\/]' : '/'
-  const drive = os === 'windows' ? '[A-Za-z]:[\\\\/]|' : ''
+  const drive = (os === 'windows' || wsl ? '[A-Za-z]:[\\\\/]|' : '') + (wsl ? '[\\\\/]{2}wsl(?:\\.localhost|\\$)[\\\\/]|' : '')
   return new RegExp(
     `(?<![\\p{L}\\p{N}_@.~+$%#&:\\\\/-])(?:${drive}~${sep}|\\.{1,2}${sep}|/(?=[^\\s/])|[\\p{L}\\p{N}_.][\\p{L}\\p{N}_@.+-]*${sep}(?![\\\\/]))`,
     'gu',
@@ -291,7 +367,7 @@ function matchAt(re: RegExp, s: string, at: number): string | undefined {
 
 /** Splits text into plain pieces and found paths. The longest spelling that exists wins. */
 function scan(s: string, env: Env): (string | Found)[] {
-  const start = startOf(env.ctx.os)
+  const start = startOf(env.ctx)
   const out: (string | Found)[] = []
   let done = 0
   for (let m = start.exec(s); m; m = start.exec(s)) {
@@ -374,11 +450,10 @@ function rewriteToken(raw: string, g: Record<string, string | undefined>, env: E
     if (code.length > MAX_PATH && !/\s/.test(code)) return raw
     const style = inCode(g.ticks!)
     const whole = find(code, env)
-    if (whole && whole.spelled.length + whole.suffix.length === code.length) return draw(whole, env, style)
     // A command: only its paths become links, the rest stays code beside them.
-    const pieces = scan(code, env)
-    if (pieces.every(piece => typeof piece === 'string')) return raw
-    return pieces.map(piece => (typeof piece === 'string' ? style(piece) : draw(piece, env, style))).join('')
+    const pieces = whole && whole.spelled.length + whole.suffix.length === code.length ? [whole] : scan(code, env)
+    const parts = pieces.flatMap(piece => (typeof piece === 'string' ? [{ text: piece }] : partsOf(piece, env)))
+    return parts.some(part => part.url !== undefined) ? drawParts(parts, style) : raw
   }
   if (g.url !== undefined) {
     const f = findTarget(g.url, env)
@@ -401,16 +476,18 @@ function rewriteLink(label: string, f: Found, env: Env): string {
   }
   const at = f.kind === 'file' ? placeOf(f.suffix) : undefined
   if (env.opens(f.abs, f.kind)) {
-    const url = (f.kind === 'file' ? env.fileHref?.(f.abs, at) : undefined) ?? fileUrl(f.abs, f.kind)
+    const url = addressOf(f.abs, f.kind, at, env)
+    const named = (text: string) => (url === undefined ? text : `[${text}](${url})`)
     // `[main.ts:42](src/main.ts#L42)`: the number in the label is a link of its own.
     const number = SUFFIX.exec(label)?.[0] ?? ''
     const lineUrl = at && placeOf(number)?.line === at.line ? env.lineHref?.(f.abs, at) : undefined
-    if (lineUrl === undefined || number.length === label.length) return `[${label}](${url})`
-    return `[${label.slice(0, -number.length)}](${url})[${number}](${lineUrl})`
+    if (lineUrl === undefined || number.length === label.length) return named(label)
+    return `${named(label.slice(0, -number.length))}[${number}](${lineUrl})`
   }
   // The label shows no folder, so a program's link leads there instead of to the file.
   const parent = parentOf(f.abs)
-  return env.opens(parent, 'dir') ? `[${label}](${fileUrl(parent, 'dir')})` : label
+  const url = env.opens(parent, 'dir') ? addressOf(parent, 'dir', undefined, env) : undefined
+  return url === undefined ? label : `[${label}](${url})`
 }
 
 /** The file an existing link leads to: a `file://` URL or a bare path. */

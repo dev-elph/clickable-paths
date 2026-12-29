@@ -4,10 +4,10 @@ import type { On } from 'claude-code'
 
 import { editableOf } from './register'
 
-type Call = { argv: readonly string[]; path: string | undefined; cwd: string | undefined; explorer: string | undefined; editor: string | undefined }
+type Call = { argv: readonly string[]; path: string | undefined; cwd: string | undefined; explorer: string | undefined; editor: string | undefined; remote: string | undefined; passed: string | undefined }
 
 /** Stands in for a computer: its system, files and the programs it starts. */
-function computer(on: On, options: { sysname?: string; files?: Record<string, 'file' | 'dir'>; leadsTo?: Record<string, string>; openers?: string; exitCode?: number; env?: Record<string, string> } = {}) {
+function computer(on: On, options: { sysname?: string; files?: Record<string, 'file' | 'dir'>; leadsTo?: Record<string, string>; openers?: string; mounts?: string; exitCode?: number; env?: Record<string, string> } = {}) {
   const { sysname = 'Windows_NT', files = { 'C:/work/a b.txt': 'file', 'C:/work/x.js': 'file', 'C:/work/setup.bat': 'file', 'C:/work': 'dir' }, leadsTo = {}, openers = '', exitCode = 0 } = options
   const calls: Call[] = []
   const toasts: string[] = []
@@ -24,9 +24,13 @@ function computer(on: On, options: { sysname?: string; files?: Record<string, 'f
     if (name === undefined) throw new Error('ENOENT')
     return { value: { kind: files[name]!, size: 1, mtimeMs: 1, isLink: name in leadsTo, realPath: leadsTo[name] ?? name, version: 1 } }
   })
+  on('fs.read', (_, e) => {
+    if (options.mounts === undefined || !e.path.replaceAll('\\', '/').endsWith('/proc/mounts')) throw new Error('ENOENT')
+    return { value: options.mounts }
+  })
   on('process.run', (_, e) => {
     const isQuestion = e.init?.env?.CLICKABLE_TYPES !== undefined
-    if (!isQuestion) calls.push({ argv: e.argv, path: e.init?.env?.CLICKABLE_PATH, cwd: e.init?.cwd, explorer: e.init?.env?.CLICKABLE_EXPLORER, editor: e.init?.env?.CLICKABLE_EDITOR })
+    if (!isQuestion) calls.push({ argv: e.argv, path: e.init?.env?.CLICKABLE_PATH, cwd: e.init?.cwd, explorer: e.init?.env?.CLICKABLE_EXPLORER, editor: e.init?.env?.CLICKABLE_EDITOR, remote: e.init?.env?.CLICKABLE_REMOTE, passed: e.init?.env?.WSLENV })
     return { value: { exitCode: isQuestion ? 0 : exitCode, stdout: isQuestion ? openers : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.toast', (_, e) => {
@@ -320,4 +324,137 @@ test('a cd during the session breaks no earlier reply', async ($, on) => {
   at.cwd = 'C:\\elsewhere'
   await (await $.ui.mount(reply('./x.js', false))).unmount()
   expect(seen.at(-1)).toMatch(/file:\/\/\/C:\/work\//)
+})
+
+describe('Linux', () => {
+  test('a click uses xdg-open, on a folder as well', async ($, on) => {
+    const { calls } = computer(on, { sysname: 'Linux', files: { '/w/src/a.ts': 'file', '/w/src': 'dir' } })
+    const ui = await $.ui.mount(reply('src/a.ts', true))
+    await ui.press({ key: 'reply', link: { href: 'file:///w/src/a.ts' } })
+    await ui.press({ key: 'reply', link: { href: 'file:///w/src/' } })
+    expect(calls.map(c => c.argv)).toEqual([['xdg-open', '/w/src/a.ts'], ['xdg-open', '/w/src']])
+    await ui.unmount()
+  })
+})
+
+describe('WSL', () => {
+  const CODE_FOLDER = '/mnt/c/Users/me/AppData/Local/Programs/Microsoft VS Code'
+  const files = {
+    '/w/.git': 'dir', '/w/src/a.ts': 'file', '/w/src/x.js': 'file', '/w/src': 'dir', '/w/LICENSE': 'file', '/w': 'dir',
+    '/home/me/b c.md': 'file', '/home/me': 'dir', '/mnt/c/work/n.txt': 'file', '/mnt/c/work': 'dir', [`${CODE_FOLDER}/Code.exe`]: 'file',
+  } as const
+  const WSL = {
+    sysname: 'Linux',
+    files,
+    mounts: '/dev/sdd / ext4 rw 0 0\nC:\\134 /mnt/c 9p rw,aname=drvfs;path=C:\\134 0 0\n',
+    env: { WSL_DISTRO_NAME: 'Ubuntu', PATH: `/usr/bin:${CODE_FOLDER}/bin:/mnt/c/Windows` },
+  } as const
+  const shown = async ($: Parameters<TestBody>[0], on: On, text: string, options: Parameters<typeof computer>[1] = WSL) => {
+    computer(on, options)
+    const seen = engine(on)
+    await (await $.ui.mount(reply(text, false))).unmount()
+    return seen.at(-1)
+  }
+
+  test('main screen: a file on a Windows drive has the address Windows knows', async ($, on) => {
+    expect(await shown($, on, '/mnt/c/work/n.txt:3')).toBe('[/mnt/c/work/](file:///C:/work/)[n.txt](file:///C:/work/n.txt)[:3](vscode://file/C:/work/n.txt:3)')
+  })
+
+  test('main screen: a Linux file links its line only, since Claude Code breaks its address', async ($, on) => {
+    expect(await shown($, on, 'src/a.ts:42 in src/')).toBe('src/a.ts[:42](vscode://vscode-remote/wsl+Ubuntu/w/src/a.ts:42) in src/')
+  })
+
+  test('in the terminal of VS Code, which runs in Linux, addresses stay Linux ones', async ($, on) => {
+    const inVsCode = { ...WSL, env: { ...WSL.env, TERM_PROGRAM: 'vscode' } }
+    expect(await shown($, on, '~/b c.md', { ...inVsCode, env: { ...inVsCode.env, HOME: '/home/me' } })).toBe('[\\~/](file:///home/me/)[b c.md](file:///home/me/b%20c.md)')
+  })
+
+  test('without a Windows drive nothing on Windows can be started: as on Linux', async ($, on) => {
+    expect(await shown($, on, 'src/a.ts', { ...WSL, mounts: '/dev/sdd / ext4 rw 0 0\n' })).toBe('[src/](file:///w/src/)[a.ts](file:///w/src/a.ts)')
+  })
+
+  test('a code block keeps the address of a Linux file', async ($, on) => {
+    computer(on, WSL)
+    engine(on)
+    const block = { ...reply('', false), component: 'CodeBlock', props: { language: 'sh', source: 'cat src/a.ts', isClosed: true } } as const
+    const ui = await $.ui.mount(block)
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.text)).toEqual(['file://wsl.localhost/Ubuntu/w/src/' + 'src/', 'file://wsl.localhost/Ubuntu/w/src/a.ts' + 'a.ts'])
+    await ui.unmount()
+  })
+
+  test('the rules are those of Windows, which opens the file', async ($, on) => {
+    computer(on, { ...WSL, openers: 'js=C:\\Windows\\System32\\WScript.exe "%1" %*' })
+    for (let i = 0; i < 2; i++) {
+      const ui = await $.ui.mount(reply('src/x.js and ./LICENSE', true))
+      expect((await ui.find({ key: 'reply' }))?.text).toBe('[src/](file:///w/src/)x.js and [./](file:///w/)LICENSE')
+      await ui.unmount()
+    }
+  })
+
+  test('fullscreen: a click opens the file and the folder on Windows', async ($, on) => {
+    const { calls, toasts } = computer(on, WSL)
+    const ui = await $.ui.mount(reply('/home/me/b c.md', true))
+    await ui.press({ key: 'reply', link: { href: 'file:///home/me/b%20c.md' } })
+    await ui.press({ key: 'reply', link: { href: 'file:///home/me/' } })
+    const path = '\\\\wsl.localhost\\Ubuntu\\home\\me\\b c.md'
+    expect(calls.map(c => c.path)).toEqual([path, path])
+    expect(calls[0]!.argv.at(-1)).toMatch(/^Invoke-Item -LiteralPath/)
+    expect(calls[1]!.argv.at(-1)).toMatch(/^Start-Process -FilePath \$env:CLICKABLE_EXPLORER .*\/select,/)
+    for (const call of calls) {
+      // By full path and from the Windows folder, as on Windows itself.
+      expect(call.argv[0]).toBe('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe')
+      expect(call.cwd).toBe('/mnt/c/Windows')
+      expect(call.explorer).toBe('C:\\Windows\\explorer.exe')
+      // Only the variables named here reach a Windows program.
+      expect(call.passed?.split(':').sort()).toEqual(['CLICKABLE_EXPLORER', 'CLICKABLE_PATH'])
+    }
+    expect(toasts).toEqual([])
+    await ui.unmount()
+  })
+
+  test('fullscreen: a file on a Windows drive, however it is spelled', async ($, on) => {
+    const { calls } = computer(on, WSL)
+    const ui = await $.ui.mount(reply('`C:\\work\\n.txt`', true))
+    expect((await ui.find({ key: 'reply' }))?.text).toBe('[`C:\\work\\`](file:///C:/work/)[`n.txt`](file:///C:/work/n.txt)')
+    await ui.press({ key: 'reply', link: { href: 'file:///C:/work/n.txt' } })
+    expect(calls.map(c => c.path)).toEqual(['C:\\work\\n.txt'])
+    await ui.unmount()
+  })
+
+  test('fullscreen: a line number opens the editor of Windows, a Linux file by its WSL connection', async ($, on) => {
+    const { calls } = computer(on, WSL)
+    const ui = await $.ui.mount(reply('src/a.ts:42 and /mnt/c/work/n.txt:3', true))
+    await ui.press({ key: 'reply', link: { href: 'file:///w/src/a.ts?edit#L42' } })
+    // The address Windows knows, so that Ctrl+click in the terminal opens the file.
+    expect((await ui.find({ key: 'reply' }))?.text).toMatch(/\[:3\]\(file:\/\/\/C:\/work\/n\.txt\?edit#L3\)$/)
+    await ui.press({ key: 'reply', link: { href: 'file:///C:/work/n.txt?edit#L3' } })
+    const exe = 'C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe'
+    expect(calls.map(c => [c.editor, c.remote, c.path])).toEqual([
+      [exe, 'wsl+Ubuntu', '/w/src/a.ts:42'],
+      [exe, undefined, 'C:\\work\\n.txt:3'],
+    ])
+    expect(calls[0]!.argv.at(-1)).toMatch(/--remote /)
+    expect(calls[1]!.argv.at(-1)).not.toMatch(/--remote /)
+    await ui.unmount()
+  })
+
+  test('fullscreen: a project file still goes to the panel, in a code block too', async ($, on) => {
+    computer(on, WSL)
+    const ui = await $.ui.mount(reply('src/a.ts\n\n```\ncat src/a.ts ~/x /mnt/c/work/n.txt\n```', true))
+    const props = (await ui.find({ key: 'reply' }))?.props as { pressableLinks?: readonly string[] }
+    expect(props.pressableLinks).toEqual(['file:///w/src/'])
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.text)).toEqual([
+      'file://wsl.localhost/Ubuntu/w/src/' + 'src/',
+      'file:///w/src/a.ts' + 'a.ts',
+      'file:///C:/work/' + '/mnt/c/work/',
+      'file:///C:/work/n.txt' + 'n.txt',
+    ])
+    await ui.unmount()
+  })
+
+  test('an editor outside the Windows drives does not count', async ($, on) => {
+    const fake = '/home/me/Microsoft VS Code'
+    const options = { ...WSL, files: { ...files, [`${CODE_FOLDER}/Code.exe`]: undefined, [`${fake}/Code.exe`]: 'file' } as unknown as typeof files, env: { ...WSL.env, PATH: `${fake}/bin` } }
+    expect(await shown($, on, '/mnt/c/work/n.txt:3', options)).toBe('[/mnt/c/work/](file:///C:/work/)[n.txt](file:///C:/work/n.txt):3')
+  })
 })
